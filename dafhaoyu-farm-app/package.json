@@ -1,6 +1,6 @@
 {
   "name": "dafhaoyu-farm-shell",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "大肥鱼农场 · DSH 窗口承载壳(只渲染 DSH 页面;不采样、不落盘)",
   "main": "main.js",
   "license": "MIT",

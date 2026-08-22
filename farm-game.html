@@ -176,7 +176,7 @@ function BuildingController(scene, o){
       if(scene.player){ scene.px=cxx; scene.py=cyy; scene.player.setPosition(cxx,cyy); }
       if(scene.face) scene.face.setPosition(cxx,cyy);
       var cam=scene.cameras.main, zz=scene.zoom||1;
-      cam.scrollX=Math.max(0,cxx-cam.width/2/zz); cam.scrollY=Math.max(0,cyy-cam.height/2/zz);
+      cam.scrollX=Math.max(0,cxx-cam.width/2); cam.scrollY=Math.max(0,cyy-cam.height/2);
       logl('FRAME '+Math.round(cxx)+','+Math.round(cyy));
     }
     // 若存档带玩家位置,恢复玩家出生点并将其做成取景中心(覆盖默认中心)
@@ -186,7 +186,7 @@ function BuildingController(scene, o){
       if(scene.player){ scene.px=qx; scene.py=qy; scene.player.setPosition(qx,qy); }
       if(scene.face) scene.face.setPosition(qx,qy);
       var cam2=scene.cameras.main, zz2=scene.zoom||1;
-      cam2.scrollX=Math.max(0,qx-cam2.width/2/zz2); cam2.scrollY=Math.max(0,qy-cam2.height/2/zz2);
+      cam2.scrollX=Math.max(0,qx-cam2.width/2); cam2.scrollY=Math.max(0,qy-cam2.height/2);
       logl('PLAYER-RESTORE '+Math.round(qx)+','+Math.round(qy));
     }
     // 首次/升级存档:落盘一次,把补撒的障碍+默认建筑固化进存档
@@ -355,6 +355,7 @@ function setHint(s,t){ if(s.hintT) s.hintT.setText(t); }
 /* ---------- 5. CameraController ---------- */
 function CameraController(scene, o){
   this.zoom=1;
+  this.zoomTarget=1; this.zoomAnchor=null; this.zoomAnimRate=0.18;  // 平滑缩放:目标 + 锚点 + 阻尼
   // 最小缩放 = 地图刚好铺满屏幕(横/竖取大),保证任何缩放下都看不到地图外
   this.minZoom=function(){
     var cam=scene.cameras.main;
@@ -362,28 +363,44 @@ function CameraController(scene, o){
   };
   // 屏幕坐标( sx, sy )为鼠标真实位置(由 create 从 wheel 的 DOM 事件算好)
   this.setZoomAtPointer=function(sx, sy, dy){
-    var cam=scene.cameras.main, z0=isFinite(this.zoom)?this.zoom:1;
+    var cam=scene.cameras.main, z=isFinite(this.zoom)?this.zoom:1;
     if(!isFinite(sx)) sx=0; if(!isFinite(sy)) sy=0;
-    var ax = cam.scrollX + (sx - cam.x)/z0;
-    var ay = cam.scrollY + (sy - cam.y)/z0;
-    var nz=Phaser.Math.Clamp(z0*(dy>0?0.86:1.14),0.4,MAX_ZOOM);
+    // Phaser 相机缩放锚定视口中心(preRender: worldView 居中于 scroll+宽/2, origin=0.5)
+    // 屏幕↔世界必须带 cam.width/2(纵向 cam.height/2)修正项,否则滚轮钉不住鼠标点
+    var hw=cam.width/2, hh=cam.height/2;
+    // 这一帧只"设目标缩放",并记下鼠标下的世界锚点;实际变化由 update() 缓动逼近 → 平滑缩放
+    var raw=z*(dy>0?0.86:1.14);
+    var nz=Phaser.Math.Clamp(raw,0.4,MAX_ZOOM);
     var mz=this.minZoom();
     if(nz<mz) nz=mz;                       // 放大有上限、缩小不可出地图
     if(nz>MAX_ZOOM) nz=MAX_ZOOM;
-    if(!isFinite(nz)){ nz=z0; }            // 防御:非法缩放不用
-    this.zoom=nz; cam.setZoom(nz);
-    var nx=Phaser.Math.Clamp(ax - (sx - cam.x)/nz, 0, Math.max(o.worldW-cam.width/nz,0));
-    var ny=Phaser.Math.Clamp(ay - (sy - cam.y)/nz, 0, Math.max(o.worldH-cam.height/nz,0));
-    cam.scrollX=isFinite(nx)?nx:cam.scrollX; cam.scrollY=isFinite(ny)?ny:cam.scrollY;
+    if(!isFinite(nz)){ nz=z; }             // 防御:非法缩放不用
+    this.zoomTarget=nz;
+    this.zoomAnchor={
+      wx: cam.scrollX + hw + (sx - cam.x - hw)/z,
+      wy: cam.scrollY + hh + (sy - cam.y - hh)/z,
+      sx: sx, sy: sy
+    };
   };
   // 每帧:先强制最小缩放(覆盖窗口 resize 后 minZoom 变大),再做边界 clamp
   this.update=function(moving, panning, px, py, pointer){
     var cam=scene.cameras.main, z=this.zoom, mz=this.minZoom();
     if(z<mz){ z=this.zoom=mz; cam.setZoom(mz); }
+    // 平滑缩放:每帧向目标缩放缓动,期间持续钉住"滚轮瞬间的鼠标世界锚点"
+    if(this.zoomAnchor && Math.abs(this.zoomTarget - z) > 0.001){
+      var nz = z + (this.zoomTarget - z) * this.zoomAnimRate;
+      if(Math.abs(this.zoomTarget - nz) < 0.001) nz = this.zoomTarget;
+      this.zoom = nz; cam.setZoom(nz); z = nz;
+      var hw=cam.width/2, hh=cam.height/2, an=this.zoomAnchor;
+      cam.scrollX = Phaser.Math.Clamp(an.wx - hw - (an.sx - cam.x - hw)/nz, 0, Math.max(o.worldW-cam.width/nz,0));
+      cam.scrollY = Phaser.Math.Clamp(an.wy - hh - (an.sy - cam.y - hh)/nz, 0, Math.max(o.worldH-cam.height/nz,0));
+      if(nz === this.zoomTarget) this.zoomAnchor = null;
+    }
+    scene.zoom = this.zoom;               // 同步给场景(轮播/生成等读 scene.zoom)
     // clamp 上限安全化:地图比窗口小时上限为 0(整图可见,不露地图外)
     var mx=Math.max(o.worldW-cam.width/z,0), my=Math.max(o.worldH-cam.height/z,0);
     if(!this.dragOn && panning){ cam.scrollX-=pointer.movementX/z; cam.scrollY-=pointer.movementY/z; }
-    else if(!this.dragOn && moving){ cam.scrollX=px-cam.width/2/z; cam.scrollY=py-cam.height/2/z; }
+    else if(!this.dragOn && moving){ cam.scrollX=px-cam.width/2; cam.scrollY=py-cam.height/2; }
     cam.scrollX=Phaser.Math.Clamp(cam.scrollX,0,mx);
     cam.scrollY=Phaser.Math.Clamp(cam.scrollY,0,my);
   };
@@ -391,7 +408,7 @@ function CameraController(scene, o){
   this.easeTo=function(px,py,rate){
     var cam=scene.cameras.main, z=this.zoom;
     var mx=Math.max(o.worldW-cam.width/z,0), my=Math.max(o.worldH-cam.height/z,0);
-    var tx=Phaser.Math.Clamp(px-cam.width/2/z,0,mx), ty=Phaser.Math.Clamp(py-cam.height/2/z,0,my);
+    var tx=Phaser.Math.Clamp(px-cam.width/2,0,mx), ty=Phaser.Math.Clamp(py-cam.height/2,0,my);
     var r=(typeof rate==='number')?rate:0.12;
     cam.scrollX=(Math.abs(tx-cam.scrollX)<0.5)?tx:(cam.scrollX+(tx-cam.scrollX)*r);
     cam.scrollY=(Math.abs(ty-cam.scrollY)<0.5)?ty:(cam.scrollY+(ty-cam.scrollY)*r);
@@ -420,7 +437,7 @@ function buildWorld(scene){
 }
 
 /* ---------- 7. Phaser 场景接线 ---------- */
-function init(){ this.map=[]; this.solid=[]; this.px=0; this.py=0; this.zoom=1; this.speed=230; this.keys=null; this.plAcc=0; this.plLastX=null; this.plLastY=null; this.mode='player'; this.cmdFocus=false; this.hoverName=''; this.panLock=false; this.panStamp=0; this.cmdHist=[]; this.cmdIdx=-1; this.cmdDraft=''; }
+function init(){ this.map=[]; this.solid=[]; this.px=0; this.py=0; this.zoom=1; this.speed=230; this.keys=null; this.plAcc=0; this.plLastX=null; this.plLastY=null; this.mode='player'; this.cmdFocus=false; this.hoverName=''; this.panLock=false; this.panStamp=0; this.zoomStamp=0; this.hintMoved=false; this.cmdHist=[]; this.cmdIdx=-1; this.cmdDraft=''; }
 function create(){
   logl('CREATE start');
   var world=buildWorld(this); this.map=world.map; this.solid=world.solid;
@@ -437,8 +454,8 @@ function create(){
     this.player.setPosition(this.px,this.py); this.face.setPosition(this.px,this.py);
     // 生成点也按视口居中(不露地图外):角色出生即在屏幕中间
     var cam=this.cameras.main, zz=this.zoom||1;
-    cam.scrollX=Phaser.Math.Clamp(this.px-cam.width/2/zz, 0, Math.max(this.worldW-cam.width/zz,0));
-    cam.scrollY=Phaser.Math.Clamp(this.py-cam.height/2/zz, 0, Math.max(this.worldH-cam.height/zz,0));
+    cam.scrollX=Phaser.Math.Clamp(this.px-cam.width/2, 0, Math.max(this.worldW-cam.width/zz,0));
+    cam.scrollY=Phaser.Math.Clamp(this.py-cam.height/2, 0, Math.max(this.worldH-cam.height/zz,0));
   }.bind(this);
   spawnP(22,18);
 
@@ -456,18 +473,14 @@ function create(){
 
   // 输入
   this.keys=this.input.keyboard.addKeys({w:'W',a:'A',s:'S',d:'D',up:'UP',left:'LEFT',down:'DOWN',right:'RIGHT'});
-  this.input.on('wheel',function(p,e,dx,dy,ev){
-    // 鼠标坐标:优先用滚轮 DOM 事件(真实)算屏幕点;取不到则回退 Phaser 指针
-    var sx=null, sy=null, src='dom';
-    try{ if(ev && typeof ev.clientX==='number'){
-      var cr=this.game.canvas.getBoundingClientRect();
-      var xx=ev.clientX-cr.left, yy=ev.clientY-cr.top;
-      if(isFinite(xx)&&isFinite(yy)){ sx=xx; sy=yy; }
-    } }catch(err){ src='err'; }
-    if(sx==null){ sx=p.x; sy=p.y; src='ptr'; }
+  this.input.on('wheel',function(p,e,dx,dy,dz){
+    // Phaser 的 wheel 回调只传 (pointer, 悬停对象, deltaX, deltaY, deltaZ),没有 DOM 事件;
+    // 坐标用 Phaser 指针(p.x/p.y,滚轮前已从 DOM 事件更新)即精确。
+    // 刚缩放过 → 记录 zoomStamp:idle 回中让位 1.5s,别抢镜头。
+    this.zoomStamp=Date.now();
     try{
-      this.camCtrl.setZoomAtPointer(sx, sy, dy); this.zoom=this.camCtrl.zoom;
-      logl('ZOOM '+this.camCtrl.zoom.toFixed(2)+' src='+src+' mouse='+Math.round(sx)+','+Math.round(sy));
+      this.camCtrl.setZoomAtPointer(p.x, p.y, dy);
+      logl('ZOOM target '+this.camCtrl.zoomTarget.toFixed(2)+' src=ptr mouse='+Math.round(p.x)+','+Math.round(p.y));
     }catch(err){ logl('ZOOMERR '+String(err)); }
   }, this);
   this.hintT=this.add.text(8,8,'',{font:'12px "Segoe UI"',fill:'#fff',backgroundColor:'rgba(0,0,0,.35)'}).setScrollFactor(0);
@@ -549,6 +562,10 @@ function create(){
 }
 function update(time,delta){
   if(this.cmdFocus) return;                       // 命令输入期间:暂停游戏输入
+  // 壳顶栏存在:悬停提示下移到顶栏下方(只处理一次),避免被顶栏盖住
+  if(!this.hintMoved && document.documentElement && document.documentElement.getAttribute('data-farm-shell')==='1'){
+    this.hintMoved=true; this.hintT.y=46;
+  }
   var k=this.keys, d=delta/1000, sp=this.speed, vx=0, vy=0, dc=this.dragCtrl, cc=this.camCtrl;
   if(k&&((k.up&&k.up.isDown)||(k.w&&k.w.isDown))) vy-=1;
   if(k&&((k.down&&k.down.isDown)||(k.s&&k.s.isDown))) vy+=1;
@@ -563,11 +580,12 @@ function update(time,delta){
   cc.dragOn=dc.active();
   var p=this.input.activePointer, panning=!cc.dragOn&&!this.panLock&&(p.isDown&&(Math.abs(p.movementX)+Math.abs(p.movementY)>0));
   cc.update((vx||vy), panning, this.px, this.py, p);
-  // 空闲缓回:松手/停步超过 1.2s 后,镜头把角色带回屏幕正中(正在平移/拖建筑时不抢镜)
+  // 空闲缓回:松手/停步超过 1.2s 后,镜头把角色带回屏幕正中(正在平移/拖建筑/刚滚轮缩放时不抢镜)
   if(!(vx||vy) && !panning && !cc.dragOn && !this.cmdFocus){
-    if(!this.panStamp){ this.panStamp=time; }
-    else if(time-this.panStamp>1200){ cc.easeTo(this.px,this.py); }
-  } else { this.panStamp=time; }
+    if(Date.now() - (this.zoomStamp||0) < 1500){ this.panStamp = time; }   // 刚缩放过:暂缓回中,让缩放锚点不被拽走
+    else if(!this.panStamp){ this.panStamp = time; }
+    else if(time - this.panStamp > 1200){ cc.easeTo(this.px, this.py); }
+  } else { this.panStamp = time; }
   // 玩家位置节流落盘:1s 一次上限,只在玩家坐标确实变了才写(顶墙不动不刷盘)
   if(this.plAcc !== undefined && bc && bc.buildings.length && (vx||vy)){
     this.plAcc += d;

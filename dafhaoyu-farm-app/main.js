@@ -77,7 +77,7 @@ function jl(line) {
 
 const SHELL_CSS = `
 #farm-shell-top {
-  position: fixed; top: 0; left: 0; right: 0; height: 40px; z-index: 2147483000;
+  position: fixed; top: 0; left: 0; right: 0; height: 32px; z-index: 2147483000;
   display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px;
   font: 600 14px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
   color: rgba(238,238,238,.92); letter-spacing: .4px;
@@ -88,10 +88,12 @@ const SHELL_CSS = `
 }
 #farm-shell-top .s-live { width: 8px; height: 8px; border-radius: 50%; background: #4fae6b; box-shadow: 0 0 8px rgba(79,174,107,.9); }
 #farm-shell-top .s-title { flex: 1; }
+/* 页面自己顶部的状态胶囊/提示,顶栏存在时下移,避免被顶栏盖住 */
+html[data-farm-shell="1"] #boot { top: 44px !important; }
 `
 function stylePage(wc) {
   const js = `(() => {
-    if (document.getElementById('farm-shell-top') || !document.body) return;
+    if (!document.documentElement) return; document.documentElement.setAttribute('data-farm-shell','1'); if (document.getElementById('farm-shell-top') || !document.body) return;
     var d = document.createElement('div');
     d.id = 'farm-shell-top';
     d.innerHTML = '<span class="s-live"></span><span class="s-title">🌾 大肥鱼农场</span>';
@@ -114,7 +116,7 @@ function ensureWindow() {
     backgroundColor: '#0b0e14',
     roundedCorners: true,
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#0e121a', symbolColor: '#e8e8e8', height: 40 },
+    titleBarOverlay: { color: '#0e121a', symbolColor: '#e8e8e8', height: 32 },
     webPreferences: { nodeIntegration: false, contextIsolation: true, backgroundThrottling: false },
   }
   if (st) { opts.x = st.x; opts.y = st.y }
