@@ -1,0 +1,17 @@
+# 运行时/本机数据(不入库;数据只在本地农场目录,单一数据源)
+_farmd-backups/
+farm-layout.json
+farmd-env.json
+farmd-env-full.json
+farmd-game.log
+*.zip
+_*.err
+_*.out
+test测试插件开发/
+
+# 生成产物(由 build.js 重新生成)
+farmd/build/
+
+# Electron 壳本地依赖
+dafhaoyu-farm-app/node_modules/
+dafhaoyu-farm-app/package-lock.json

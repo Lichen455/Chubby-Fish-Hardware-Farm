@@ -1,0 +1,87 @@
+# 中文：DSH 插件开发 · 文档路径指南（skill）
+
+> 用途：告诉开发人员/AI"DSH (DeepSeek Harness) 的动态 Cordis 插件到底去哪读文档"。
+> 遵守原则：**官方文档看概念，本环境用 `cordis_inspect_*` 查真值**，两者对不上时以本环境为准。
+
+## 一、最权威的活文档（本环境实时查接口）
+
+不靠背 API，用工具查，每个签名都是当前版本的真值：
+
+| 想查什么 | 用哪个工具 | 方法 |
+|---|---|---|
+| Host 有哪些服务(工具箱) | `cordis_inspect_query` | `Service.listService` |
+| 某个服务的手册(方法签名) | `cordis_inspect_query` | `Service.listService` + service 名 |
+| 有哪些事件 | `cordis_inspect_query` | `Event.listEvents` |
+| 有哪些内置符号(`ctx`/`harness`等) | `cordis_inspect_query` | `Builtin.listBuiltins` |
+| 有哪些工具 + 现成参数样板 | `cordis_inspect_query` | `Tool.listTools` |
+| 页面 Slot / 主题 | `cordis_inspect_query` | `Slots.listSubTree` / `Theme.listTokens` |
+| 当前已安装插件列表 | `cordis_inspect_self` | 无参数 |
+
+**关键示范（参数格式从哪来）**：想看 `parameters` 该怎么写，就去 `cordis_inspect_query(Tool.listTools)`，抄一个现成工具的 schema（如 `dsh_demo_greet`、`glob`）。这是"查接口，别背"的典型。
+
+## 二、官方文档（GitHub 仓库 deepseek-ai/deepseek-harness）
+
+> 注意：官方仓库是稳定发布版，可能与本地测试版不完全同步；概念看这里，签名以本环境查接口为准。
+
+1. **添加工具**（defineTool / parameters / output / render）
+   - 英文：https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cookbook/adding-a-tool.md
+2. **工具基础教程（有中文版）**
+   - 中文：https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/master/docs/user/develop/basic/tool.zh.md
+   - 英文：https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/develop/basic/tool.md
+3. **工具子系统原理**
+   - https://github.com/deepseek-ai/DeepSeek-Harness/blob/master/docs/subsystems/tools.md
+4. **第一个插件教程**（return { apply(ctx) } 外壳）
+   - https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cordis-tutorial/01-first-plugin.md
+5. **服务与依赖**（ctx.get / inject）
+   - https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/master/docs/user/develop/framework/service.md
+6. **扩展插件形态(中文)**
+   - https://deepseek-harness.github.io/deepseek-harness/reference/cookbook/extension-cookbook.html
+
+## 三、本环境里的技能文档（磁盘位置）
+
+开发插件时应加载的技能，本体在 DSH 安装目录：
+
+- `cordis-plugin-development`（动态插件开发标准套路）
+  - `D:\nodejs\node_modules\@deepseek-ai\dsh\config\agent-presets\cordis\skills\cordis-plugin-development\SKILL.md`
+- `editing-cordis-compositions`（把插件写进配置、常驻）
+  - `...\skills\editing-cordis-compositions\SKILL.md`
+
+## 四、一页速记：动态工具骨架（纯 JS）
+
+```js
+return {
+  apply(ctx) {                       // 插件外壳 + 入口
+    const tool = harness.defineTool({   // 定义工具"说明书"
+      name: 'test1',                    // 工具名字(给模型)
+      description: '干嘛的',            // 给模型看
+      parameters: {                     // 输入参数(空=没参数)
+        type: 'object',
+        properties: {},
+        additionalProperties: true      // 参数根:开放 → true
+      },
+      async execute(args) {             // 被调用时干活
+        return { message: '...' }        // 返回结果(纯JSON)
+      },
+      output: {                         // 结果怎么描述/显示
+        schema: {
+          type: 'object',
+          properties: { message: { type: 'string' } },
+          additionalProperties: false   // 输出根:封闭 → false
+        },
+        render(args, value) {
+          return [{ type: 'text', text: value.message }]
+        }
+      }
+    })
+    harness.registerTool(ctx, tool)     // 挂进DSH(连上)
+  },
+}
+```
+
+## 五、两个硬规则（易踩坑）
+
+1. 工具必须先 `harness.defineTool(...)` 再 `harness.registerTool(ctx, tool)`。
+2. `parameters` 与 `output.schema` 的 `additionalProperties` 规则**相反**：
+   - `parameters`（输入）根是开放 → 写 `true`（或省略）
+   - `output.schema`（输出）根要封闭、须显式写 `true` 或 `false`
+   - `output.schema` 的 DSL 不支持 `required`；`parameters` 支持 `required`

@@ -1,0 +1,587 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>大肥鱼农场 · 地图</title>
+<style>
+html,body{margin:0;height:100%;background:#0b0e14;font-family:"Segoe UI",sans-serif;overflow:hidden}
+canvas{max-width:100vw;max-height:100vh}
+#boot{position:fixed;top:8px;left:10px;z-index:5;color:#9ae;font-size:13px;background:rgba(0,0,0,.5);padding:6px 10px;border-radius:8px}
+#hint{position:fixed;bottom:8px;left:10px;z-index:5;color:#9aa0a6;font-size:11px;background:rgba(0,0,0,.4);padding:4px 8px;border-radius:6px}
+#dbg{position:fixed;right:8px;bottom:8px;color:#fff;font-size:12px;background:rgba(0,0,0,.65);padding:4px 8px;border-radius:6px;z-index:9;font-family:consolas,monospace}
+</style>
+</head>
+<body>
+<div id="boot">启动中…</div>
+<div id="hint">WASD 走 · / 打开命令(召唤/切模式) · 拖建筑(树/石头=固定) · 左键按空地平移 · 滚轮缩放</div>
+<div id="dbg">waiting</div>
+<div id="cmdwrap" style="position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:12;display:none;background:rgba(11,14,20,.85);padding:6px 12px;border-radius:8px;border:1px solid #4a86e8;box-shadow:0 2px 12px rgba(0,0,0,.6)">
+  <span style="color:#9ae;font:16px Consolas,monospace">/</span>
+  <input id="cmd" autocomplete="off" spellcheck="false" placeholder="输入命令,回车执行 · Tab补全 · ↑↓历史"
+    style="background:transparent;border:0;color:#eee;font:14px Consolas,monospace;width:280px;outline:0"/>
+</div>
+<script src="/farmgame/phaser.min.js"></script>
+<script>
+/* ================= 日志落盘(调试用) ================= */
+window.onerror=function(m,s,l){var b=document.getElementById('boot');if(b)b.textContent='⚠ 出错: '+m; try{ logl('ERR '+m+' @'+l) }catch(e){ } }
+function logl(msg){ try{ if(typeof msg!=='string')msg=String(msg); fetch('/farmd/log',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({line:msg})}).catch(function(){}) }catch(e){ } }
+try{ if(typeof Phaser==='undefined'){ document.getElementById('boot').textContent='Phaser 未加载' } else { logl('PAGE-LOAD Phaser '+Phaser.VERSION) } }catch(e){ }
+</script>
+<script>
+/* ============================================================
+   大肥鱼农场 · 地图引擎(整理版)
+   分层:
+   1. 配置
+   2. 纯网格数学(无场景依赖 —— 可单独复用/单测)
+   3. BuildingController 建筑控制器(占用判定/加载/落格/取景)
+   4. DragController  拖动控制器(引擎式 AABB + grab 抓取)
+   5. CameraController 相机控制器(跟随/平移/缩放锚定光标)
+   6. World 地形构建(离屏数据 + 绘制)
+   7. Phaser 场景接线(init/create/update)
+   ============================================================ */
+
+/* ---------- 1. 配置 ---------- */
+var TILE=40, MW=48, MH=36, MAPW=MW*TILE, MAPH=MH*TILE;
+var MAX_ZOOM=3;                      // 放大上限(鼠标为中心的缩放,到顶截停)
+var G1=0x5b9f3e, G2=0x6aa944, GD=0x4e8a36, WATER=0x3d7fd6, ROCK=0x9aa0a6, PATHC=0xc89a62, TREE=0x2f7d3b;
+// 建筑定义表(建筑ID = key)。以后加新建筑只加这一行即可:/spawn、初始布局、障碍、空气墙全走它
+var DEFS={
+  house:  {id:'house',  name:'民居',  color:0x8f5a2e, tw:3, th:3},
+  store:  {id:'store',  name:'仓库',  color:0x6b4a2b, tw:2, th:2},
+  green:  {id:'green',  name:'温室',  color:0x6fb98a, tw:2, th:2},
+  well:   {id:'well',   name:'水井',  color:0x5c7a99, tw:2, th:2},
+  field:  {id:'field',  name:'已耕地',color:0x8a5a32, tw:1, th:1},
+  tree:   {id:'tree',   name:'树',    color:0x2f7d3b, tw:1, th:1, movable:false, label:false},
+  rock:   {id:'rock',   name:'岩石',  color:0x9aa0a6, tw:1, th:1, movable:false, label:false},
+  airwall:{id:'airwall',name:'空气墙',color:0x8899bb, tw:1, th:1, movable:true, ghost:true, label:false}
+};
+// 初始布局(玩家模式开局就有的建筑)
+var DEFAULTS=[
+  {id:'house',name:'民居',color:0x8f5a2e,tw:3,th:3,gx:19,gy:13},
+  {id:'store',name:'仓库',color:0x6b4a2b,tw:2,th:2,gx:24,gy:14},
+  {id:'green',name:'温室',color:0x6fb98a,tw:2,th:2,gx:19,gy:19},
+  {id:'well', name:'水井',color:0x5c7a99,tw:2,th:2,gx:24,gy:19},
+  {id:'field',name:'已耕地',color:0x8a5a32,tw:1,th:1,gx:22,gy:17}
+];
+
+/* ---------- 2. 纯网格数学(可复用、可单测) ---------- */
+// 建筑 footprint 占用的格子集合 [[x,y],...]
+function footprintCells(b,gx,gy){
+  var cs=[];
+  for(var yy=0;yy<b.th;yy++) for(var xx=0;xx<b.tw;xx++) cs.push([gx+xx,gy+yy]);
+  return cs;
+}
+// 两组格子是否有交集
+function cellsOverlap(csA,csB){
+  for(var i=0;i<csA.length;i++){ var a=csA[i][0],c=csA[i][1];
+    for(var j=0;j<csB.length;j++){ if(csB[j][0]===a&&csB[j][1]===c) return true; } }
+  return false;
+}
+// 取世界坐标到像素单位矩形 -> 命中它需检查的格子范围(玩家移动用)
+function tilesInRect(ax,ay,aw,ah){
+  return { x0:Math.floor((ax-aw/2)/TILE), y0:Math.floor((ay-ah/2)/TILE),
+           x1:Math.floor((ax+aw/2)/TILE), y1:Math.floor((ay+ah/2)/TILE) };
+}
+// 合并建筑定义:传入 纯ID / 含ID的对象 都会并入 DEFS 表的基础属性(id/名字/颜色/尺寸/movable/ghost...)
+function mergeDef(def){
+  if(typeof def==='string'){ var dd=DEFS[def]||{id:def,name:def,color:0x777777,tw:1,th:1}; return Object.assign({}, dd, {gx:0,gy:0}); }
+  var base = (def && def.id && DEFS[def.id]) ? DEFS[def.id] : {};
+  return Object.assign({}, base, def || {});
+}
+
+/* ---------- 3. BuildingController ---------- */
+function BuildingController(scene, o){
+  var TILE2=o.TILE, MW2=o.MW, MH2=o.MH, solid=o.solid;
+  var occ=[], y, x;
+  for(y=0;y<MH2;y++){ occ[y]=new Array(MW2); for(x=0;x<MW2;x++) occ[y][x]=false; }
+  var self=this;
+  this.buildings=[];
+
+  // (b, gx, gy) 是否可放置:在地图内、不压实体地形、不压其他建筑(跳过自身)
+  function occupiable(b,gx,gy){
+    var cs=footprintCells(b,gx,gy);
+    for(var k=0;k<cs.length;k++){ var xx=cs[k][0], yy=cs[k][1];
+      if(xx<0||yy<0||xx>=MW2||yy>=MH2) return false; if(solid[yy][xx]) return false; }
+    for(var i=0;i<self.buildings.length;i++){ var o2=self.buildings[i];
+      if(o2===b) continue;                          // 关键:自己不算重叠,允许原地/贴边挪
+      if(cellsOverlap(cs, footprintCells(o2,o2.gx,o2.gy))) return false; }
+    return true;
+  }
+  // 重算占用表
+  this.rebuildOcc=function(){
+    for(y=0;y<MH2;y++)for(x=0;x<MW2;x++) occ[y][x]=false;
+    for(var i=0;i<self.buildings.length;i++){ var b=self.buildings[i], cs=footprintCells(b,b.gx,b.gy);
+      for(var k=0;k<cs.length;k++) occ[cs[k][1]][cs[k][0]]=true; }
+  };
+  // 新增一栋建筑(引擎式工厂):返回建筑对象 b
+  // def 可为:对象{id,gx,gy,...} 或 纯ID字符串;自动并入 DEFS 表基础属性
+  // movable:false = 固定障碍/装饰(玩家模式不可拖、不进存档);ghost = 空气墙(仅 admin 显边界)
+  this.add=function(def){
+    var d=mergeDef(def);
+    var b={id:d.id||('b'+self.buildings.length),name:d.name||'',color:d.color||0x8f5a2e,tw:d.tw||1,th:d.th||1,gx:(d.gx==null?0:d.gx),gy:(d.gy==null?0:d.gy)};
+    b.def=d; b.movable=(d.movable!==false);
+    if(!occupiable(b,b.gx,b.gy)){ b.gx=Math.floor(MW2/2); b.gy=12; }
+    var w=b.tw*TILE2, h=b.th*TILE2; b.w=w; b.h=h;
+    b.c=scene.add.container(b.gx*TILE2,b.gy*TILE2);
+    b.fill=scene.add.rectangle(0,0,w,h,b.color).setOrigin(0,0);
+    b.outline=scene.add.rectangle(0,0,w,h,0x000000,0).setStrokeStyle(2,b.movable?0xddff88:0x999999,0.9).setOrigin(0,0);
+    b.c.add(b.fill); b.c.add(b.outline);
+    if(d.label!==false && b.name) b.c.add(scene.add.text(4,4,b.name,{font:'13px "Segoe UI"',fill:'#f5d9b0'}));
+    if(d.ghost){ b.fill.alpha=0; b.outline.alpha=(scene.mode==='admin')?0.6:0; }
+    b.c.__b=b; b.c.setDepth(2); self.buildings.push(b);
+    if(d.id==='tree'||d.id==='rock'||d.id==='airwall') logl('ADD '+d.id+' movable='+b.movable+' @'+b.gx+','+b.gy);
+    return b;
+  };
+  // 按模式切换可见性(空气墙 ghost:仅 admin 显边界)
+  this.setMode=function(m){
+    var admin=(m==='admin');
+    for(var i=0;i<self.buildings.length;i++){ var b=self.buildings[i];
+      if(b.def && b.def.ghost){ b.fill.alpha=0; b.outline.alpha=admin?0.6:0; }
+    }
+  };
+  // (def,gx,gy) 能否就地放下:占用合法 && 不盖玩家
+  this.canPlaceHere=function(def,gx,gy){
+    if(!occupiable(def,gx,gy)) return false;
+    var pr={x0:Math.floor((scene.px-18)/TILE2),y0:Math.floor((scene.py-18)/TILE2),x1:Math.floor((scene.px+18)/TILE2),y1:Math.floor((scene.py+18)/TILE2)};
+    var cs=footprintCells(def,gx,gy); for(var k=0;k<cs.length;k++){ var x=cs[k][0], y=cs[k][1];
+      if(x>=pr.x0&&x<=pr.x1&&y>=pr.y0&&y<=pr.y1) return false; }
+    return true;
+  };
+  // 玩家周围环形搜索最近可放置格(召唤用)
+  this.findNearestFree=function(def,maxR){
+    var ccx=Math.floor(scene.px/TILE2), ccy=Math.floor(scene.py/TILE2);
+    for(var r=0;r<=maxR;r++){ for(var dy=-r;dy<=r;dy++){ for(var dx=-r;dx<=r;dx++){
+      if(Math.abs(dx)+Math.abs(dy)!==r) continue;
+      var gx=ccx+dx, gy=ccy+dy; if(this.canPlaceHere(def,gx,gy)) return {gx:gx,gy:gy};
+    } } }
+    return null;
+  };
+  // 从存档/默认加载,并自动取景对准全部建筑中心
+  // 障碍合并规则:存档里有障碍(id=tree/rock/airwall)则直接用存档;没有则补撒生成的那套
+  // 首次/升级存档:补撒后立刻落盘,从此障碍位置可持久化
+  this.loadFrom=function(j){
+    var saved = !!(j && j.buildings && j.buildings.length);
+    var bl = saved ? j.buildings.slice() : o.defaults;
+    var hasObs=false;
+    for(var qi=0; qi<bl.length; qi++){ var qq=bl[qi], qid=(typeof qq==='string')?qq:(qq&&qq.id);
+      if(qid==='tree'||qid==='rock') hasObs=true; }  // 仅树/石头是"生成障碍",空气墙是召唤物
+    if(!hasObs) bl = bl.concat(o.obstacles || []);
+    for(var i=0;i<bl.length;i++) this.add(bl[i]);
+    this.rebuildOcc();
+    var minx=1e9,maxx=-1e9,miny=1e9,maxy=-1e9;
+    for(var i2=0;i2<self.buildings.length;i2++){ var b2=self.buildings[i2], xx=b2.c.x, yy=b2.c.y;
+      if(xx<minx)minx=xx; if(xx+b2.w>maxx)maxx=xx+b2.w; if(yy<miny)miny=yy; if(yy+b2.h>maxy)maxy=yy+b2.h; }
+    if(self.buildings.length){
+      var cxx=(minx+maxx)/2, cyy=(miny+maxy)/2;
+      if(scene.player){ scene.px=cxx; scene.py=cyy; scene.player.setPosition(cxx,cyy); }
+      if(scene.face) scene.face.setPosition(cxx,cyy);
+      var cam=scene.cameras.main, zz=scene.zoom||1;
+      cam.scrollX=Math.max(0,cxx-cam.width/2/zz); cam.scrollY=Math.max(0,cyy-cam.height/2/zz);
+      logl('FRAME '+Math.round(cxx)+','+Math.round(cyy));
+    }
+    // 若存档带玩家位置,恢复玩家出生点并将其做成取景中心(覆盖默认中心)
+    if(j && j.player && typeof j.player.x === 'number' && typeof j.player.y === 'number' &&
+       j.player.x >= 0 && !isNaN(j.player.x) && j.player.y >= 0 && !isNaN(j.player.y)){
+      var qx=Math.max(0,Math.min(MW2*TILE2, j.player.x)), qy=Math.max(0,Math.min(MH2*TILE2, j.player.y));
+      if(scene.player){ scene.px=qx; scene.py=qy; scene.player.setPosition(qx,qy); }
+      if(scene.face) scene.face.setPosition(qx,qy);
+      var cam2=scene.cameras.main, zz2=scene.zoom||1;
+      cam2.scrollX=Math.max(0,qx-cam2.width/2/zz2); cam2.scrollY=Math.max(0,qy-cam2.height/2/zz2);
+      logl('PLAYER-RESTORE '+Math.round(qx)+','+Math.round(qy));
+    }
+    // 首次/升级存档:落盘一次,把补撒的障碍+默认建筑固化进存档
+    if(!saved || !hasObs){ try{ this.saveQuiet(); }catch(e){ }
+      logl('SEED-SAVED buildings='+self.buildings.length); }
+  };
+  // 序列化当前布局(含玩家位置,含障碍/空气墙):管理员摆过的树/石头也会存
+  this.serialize=function(){
+    return { savedAt:Date.now(),
+      player:{ x:Math.round(scene.px), y:Math.round(scene.py) },
+      buildings:self.buildings.map(function(x){ return {id:x.id,name:x.name,color:x.color,tw:x.tw,th:x.th,gx:x.gx,gy:x.gy}; }) };
+  };
+  // 低频静默保存(玩家位置节流用):不改变建筑,只更新玩家坐标
+  this.saveQuiet=function(){
+    try{ fetch('/farmgame/layout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(this.serialize())}).catch(function(){}); }catch(e){}
+  };
+  // 拖完落格:clamp -> 可放置 && 不盖玩家 -> 提交 -> 重算占用 -> 保存(含玩家位置)
+  // 返回 false 表示被拒(盖住玩家),调用方可提示
+  this.snapAndSave=function(c){
+    var b=c.__b;
+    var gx=Math.round(c.x/TILE2), gy=Math.round(c.y/TILE2);
+    var hiX=MW2-b.tw, hiY=MH2-b.th; gx=Math.max(0,Math.min(hiX,gx)); gy=Math.max(0,Math.min(hiY,gy));
+    // 玩家占据格子(以玩家中心 scene.px/py 向四周 ~18px)
+    var pr={ x0:Math.floor((scene.px-18)/TILE2), y0:Math.floor((scene.py-18)/TILE2),
+             x1:Math.floor((scene.px+18)/TILE2), y1:Math.floor((scene.py+18)/TILE2) };
+    var blocked=false;
+    if(occupiable(b,gx,gy)){ var cs=footprintCells(b,gx,gy);
+      for(var k2=0;k2<cs.length;k2++){ var cxx=cs[k2][0], cyy=cs[k2][1];
+        if(cxx>=pr.x0&&cxx<=pr.x1&&cyy>=pr.y0&&cyy<=pr.y1){ blocked=true; break; } }
+      if(!blocked){ b.gx=gx; b.gy=gy; } }
+    c.x=b.gx*TILE2; c.y=b.gy*TILE2; this.rebuildOcc();
+    if(blocked) return false;
+    try{ fetch('/farmgame/layout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(this.serialize())}).catch(function(){}); }catch(e){}
+    return true;
+  };
+  // 像素 AABB 是否完全可走(玩家碰撞;越界/实体/建筑都挡)
+  this.rectClear=function(ax,ay,aw,ah){
+    var r=tilesInRect(ax,ay,aw,ah);
+    for(var yy=r.y0;yy<=r.y1;yy++)for(var xx=r.x0;xx<=r.x1;xx++){
+      if(xx<0||yy<0||xx>=MW2||yy>=MH2) return false;
+      if(solid[yy][xx]||occ[yy][xx]) return false;
+    }
+    return true;
+  };
+}
+
+/* ---------- 4. DragController(引擎式 AABB 抓取-拖动) ---------- */
+// 命中策略:从最上层往下找,指针在可移动建筑 AABB 内 -> 命中;否则距最近可移动箱子 <= grab -> 抓取;
+// 点在不可拖但可见的障碍上 -> {im:true}(提示"无法移动");admin 模式可拖一切(除隐形空气墙)。
+function pickBuilding(buildings, wx, wy, admin){
+  var nb=-1, nd=1e9, imm=null;
+  for(var i=buildings.length-1;i>=0;i--){
+    var b=buildings[i];
+    if(b.def && b.def.ghost && !admin) continue;      // 空气墙:仅 admin 可见
+    var dragOK = admin || b.movable !== false;
+    var c=b.c, w=b.w, h=b.h;
+    if(wx>=c.x&&wx<=c.x+w&&wy>=c.y&&wy<=c.y+h){
+      if(dragOK) return {hit:true, b:b, c:c};
+      if(!imm) imm=b; continue;
+    }
+    if(!dragOK) continue;
+    var cxp=Math.max(c.x,Math.min(c.x+w,wx)), cyp=Math.max(c.y,Math.min(c.y+h,wy));
+    var dd=(wx-cxp)*(wx-cxp)+(wy-cyp)*(wy-cyp); if(dd<nd){ nd=dd; nb=i; }
+  }
+  if(imm) return {hit:false, im:true, b:imm, c:imm.c, dist:0};
+  if(nb<0) return {hit:false};
+  var b2=buildings[nb], c2=b2.c;
+  var cxp2=Math.max(c2.x,Math.min(c2.x+b2.w,wx)), cyp2=Math.max(c2.y,Math.min(c2.y+b2.h,wy));
+  return {hit:false, b:b2, c:c2, dist:Math.sqrt((wx-cxp2)*(wx-cxp2)+(wy-cyp2)*(wy-cyp2))};
+}
+// 悬浮提示:返回指针下最上层的可见建筑(空气墙在玩家模式不可见)
+function findHover(buildings, wx, wy, admin){
+  for(var i=buildings.length-1;i>=0;i--){
+    var b=buildings[i], c=b.c;
+    if((b.def && b.def.ghost && !admin)) continue;
+    if(wx>=c.x&&wx<=c.x+b.w&&wy>=c.y&&wy<=c.y+b.h) return b;
+  }
+  return null;
+}
+function DragController(scene){
+  var drag=null, down=0, hit=0;
+  this.grab=18;                      // 抓取宽容(像素,世界单位)
+  this.pick=null;                    // (wx,wy) -> pickBuilding 结果,由场景注入
+  this.onDrop=null;                  // (c) 落格回调,由场景注入
+  this.hint=null;                    // (text) 提示回调
+  this.logf=null;                    // 出现需要的东西时打日志(由场景注入)
+  this.dbgBox=null;                  // DOM 诊断(可选)
+  this.onObstacle=null;              // 点中固定障碍时回调(场景用于禁止本次镜头平移)
+  this.active=function(){ return !!drag; };
+  this.downHandler=function(p){
+    down++;
+    var wx=p.worldX, wy=p.worldY, r=this.pick?this.pick(wx,wy):null;
+    // 硬闸(不依赖 pick 判定):玩家模式下 movable:false 的建筑一律不允许拖起
+    if(r && r.b && scene.mode!=='admin' && r.b.movable===false){
+      if(this.hint)this.hint('固定障碍 '+(r.b.name||'')+' · 无法移动');
+      if(this.logf)this.logf('BLOCK-FIXED '+r.b.name+' @ '+Math.round(wx)+','+Math.round(wy));
+      if(this.dbgBox)this.dbgBox.textContent='down:'+down+' hit:'+hit; if(this.onObstacle)this.onObstacle(); return;
+    }
+    if(r&&r.hit){ hit++; drag={c:r.c,ox:r.c.x-wx,oy:r.c.y-wy}; r.c.setDepth(10); if(this.hint)this.hint('拖动 '+(r.b.name||'')+'…'); if(this.logf)this.logf('HIT '+r.b.name+' @ '+Math.round(wx)+','+Math.round(wy)+' box='+Math.round(r.c.x)+','+Math.round(r.c.y)); if(this.dbgBox)this.dbgBox.textContent='down:'+down+' hit:'+hit; return; }
+    if(r&&r.im){ if(this.hint)this.hint('固定障碍 '+(r.b.name||'')+' · 无法移动'); if(this.logf)this.logf('TAP-FIXED '+r.b.name); if(this.dbgBox)this.dbgBox.textContent='down:'+down+' hit:'+hit; if(this.onObstacle)this.onObstacle(); return; }
+    if(r&&!r.hit&&r.b&&r.dist!=null&&r.dist<=this.grab){ hit++; drag={c:r.c,ox:r.c.x-wx,oy:r.c.y-wy}; r.c.setDepth(10); if(this.hint)this.hint('抓取 '+(r.b.name||'')+'…'); if(this.logf)this.logf('GRAB '+r.b.name+' d='+Math.round(r.dist)); if(this.dbgBox)this.dbgBox.textContent='down:'+down+' hit:'+hit; return; }
+    if(this.logf&&r&&r.b)this.logf('MISS down='+down+' '+(r.dist!=null?('d='+Math.round(r.dist)):'')+' near='+Math.round(r.c.x)+','+Math.round(r.c.y));
+    if(this.dbgBox)this.dbgBox.textContent='down:'+down+' hit:'+hit;
+  }.bind(this);
+  this.upHandler=function(p){
+    if(drag){ var c=drag.c; c.setDepth(2); drag=null;
+      var ok=true; if(this.onDrop) ok = this.onDrop(c) !== false;
+      if(this.hint) this.hint(ok ? '' : '不能盖住玩家');
+      if(this.logf) this.logf('UP ' + (ok ? 'snap' : 'reject-player'));
+    }
+  }.bind(this);
+  // 每帧:持偏移跟随指针(引擎式)
+  this.update=function(){
+    if(drag){ var ap=scene.input.activePointer; drag.c.setPosition(ap.worldX+drag.ox, ap.worldY+drag.oy); }
+  };
+}
+
+/* ---------- 5. 命令系统 CommandSystem(可插拔命令注册表) ---------- */
+// 加命令 = 在 CMDS 加一个 {help, run(scene,args)} 即可;/help 自动罗列。
+var CMDS={};
+CMDS.help={help:'/help — 显示全部命令与建筑ID表', run:function(s,args){
+  var cm=Object.keys(CMDS).map(function(k){ return CMDS[k].help; }).join('\n');
+  var ids=Object.keys(DEFS).join(', ');
+  setHint(s,'【命令】\n'+cm+'\n\n【建筑ID】\n'+ids);
+}};
+CMDS.mode={help:'/mode <admin|player> — 切换管理员/玩家模式', run:function(s,args){
+  var m=(args&&args[0]&&args[0].toLowerCase())||'';
+  if(m==='admin'||m==='player'){
+    s.mode=m; s.buildingsCtrl.setMode(m);
+    setHint(s,'模式: '+m+' · '+(m==='admin'?'可移动所有建筑、空气墙显边界':'只能移动可移动建筑'));
+    if(s.dragCtrl&&s.dragCtrl.logf)s.dragCtrl.logf('MODE '+m); return;
+  }
+  setHint(s,'用法: /mode admin|player');
+}};
+CMDS.spawn={help:'/spawn <建筑ID> — 在玩家附近召唤一栋建筑', run:function(s,args){
+  var id=(args&&args[0])||'';
+  if(!DEFS[id]){ setHint(s,'未知建筑ID。可用: '+Object.keys(DEFS).join(', ')); return; }
+  var def=mergeDef(id);
+  var cell=s.buildingsCtrl.findNearestFree(def,6);
+  if(!cell){ setHint(s,'附近没有空地可放 '+def.name); return; }
+  var placed=Object.assign({}, def, cell);
+  s.buildingsCtrl.add(placed); s.buildingsCtrl.rebuildOcc(); s.buildingsCtrl.saveQuiet();
+  setHint(s,'召唤 '+def.name+' 于格 '+cell.gx+','+cell.gy+' ('+id+')');
+  if(s.dragCtrl&&s.dragCtrl.logf)s.dragCtrl.logf('SPAWN '+id+' @'+cell.gx+','+cell.gy);
+}};
+CMDS.clear={help:'/clear — 移除玩家周围的可移动建筑', run:function(s,args){
+  var before=0;
+  for(var i=s.buildingsCtrl.buildings.length-1;i>=0;i--){
+    var b=s.buildingsCtrl.buildings[i];
+    if(b.movable===false) continue;
+    b.c.destroy(); s.buildingsCtrl.buildings.splice(i,1); before++;
+  }
+  s.buildingsCtrl.rebuildOcc(); s.buildingsCtrl.saveQuiet();
+  setHint(s,'移除 '+before+' 栋可移动建筑');
+}};
+// 执行一条 /命令
+function execCommand(s, raw){
+  var tx=String(raw||'').trim().replace(/^\//,'');
+  if(!tx){ setHint(s,'输入 /help 查看命令'); return; }
+  var parts=tx.split(/\s+/), name=(parts[0]||'').toLowerCase(), args=parts.slice(1);
+  if(CMDS[name]){ try{ CMDS[name].run(s,args); }catch(e){ setHint(s,'命令出错: '+(e&&e.message||e)); } }
+  else setHint(s,'未知命令 /'+name+' —— 输入 /help');
+}
+function setHint(s,t){ if(s.hintT) s.hintT.setText(t); }
+
+/* ---------- 5. CameraController ---------- */
+function CameraController(scene, o){
+  this.zoom=1;
+  // 最小缩放 = 地图刚好铺满屏幕(横/竖取大),保证任何缩放下都看不到地图外
+  this.minZoom=function(){
+    var cam=scene.cameras.main;
+    return Math.max(cam.width/o.worldW, cam.height/o.worldH);
+  };
+  // 屏幕坐标( sx, sy )为鼠标真实位置(由 create 从 wheel 的 DOM 事件算好)
+  this.setZoomAtPointer=function(sx, sy, dy){
+    var cam=scene.cameras.main, z0=isFinite(this.zoom)?this.zoom:1;
+    if(!isFinite(sx)) sx=0; if(!isFinite(sy)) sy=0;
+    var ax = cam.scrollX + (sx - cam.x)/z0;
+    var ay = cam.scrollY + (sy - cam.y)/z0;
+    var nz=Phaser.Math.Clamp(z0*(dy>0?0.86:1.14),0.4,MAX_ZOOM);
+    var mz=this.minZoom();
+    if(nz<mz) nz=mz;                       // 放大有上限、缩小不可出地图
+    if(nz>MAX_ZOOM) nz=MAX_ZOOM;
+    if(!isFinite(nz)){ nz=z0; }            // 防御:非法缩放不用
+    this.zoom=nz; cam.setZoom(nz);
+    var nx=Phaser.Math.Clamp(ax - (sx - cam.x)/nz, 0, Math.max(o.worldW-cam.width/nz,0));
+    var ny=Phaser.Math.Clamp(ay - (sy - cam.y)/nz, 0, Math.max(o.worldH-cam.height/nz,0));
+    cam.scrollX=isFinite(nx)?nx:cam.scrollX; cam.scrollY=isFinite(ny)?ny:cam.scrollY;
+  };
+  // 每帧:先强制最小缩放(覆盖窗口 resize 后 minZoom 变大),再做边界 clamp
+  this.update=function(moving, panning, px, py, pointer){
+    var cam=scene.cameras.main, z=this.zoom, mz=this.minZoom();
+    if(z<mz){ z=this.zoom=mz; cam.setZoom(mz); }
+    // clamp 上限安全化:地图比窗口小时上限为 0(整图可见,不露地图外)
+    var mx=Math.max(o.worldW-cam.width/z,0), my=Math.max(o.worldH-cam.height/z,0);
+    if(!this.dragOn && panning){ cam.scrollX-=pointer.movementX/z; cam.scrollY-=pointer.movementY/z; }
+    else if(!this.dragOn && moving){ cam.scrollX=px-cam.width/2/z; cam.scrollY=py-cam.height/2/z; }
+    cam.scrollX=Phaser.Math.Clamp(cam.scrollX,0,mx);
+    cam.scrollY=Phaser.Math.Clamp(cam.scrollY,0,my);
+  };
+  // 空闲缓回:镜头慢慢把角色带回屏幕正中(0.12 阻尼,贴近 0.5px 即吸附到位;边界压制不露地图外)
+  this.easeTo=function(px,py,rate){
+    var cam=scene.cameras.main, z=this.zoom;
+    var mx=Math.max(o.worldW-cam.width/z,0), my=Math.max(o.worldH-cam.height/z,0);
+    var tx=Phaser.Math.Clamp(px-cam.width/2/z,0,mx), ty=Phaser.Math.Clamp(py-cam.height/2/z,0,my);
+    var r=(typeof rate==='number')?rate:0.12;
+    cam.scrollX=(Math.abs(tx-cam.scrollX)<0.5)?tx:(cam.scrollX+(tx-cam.scrollX)*r);
+    cam.scrollY=(Math.abs(ty-cam.scrollY)<0.5)?ty:(cam.scrollY+(ty-cam.scrollY)*r);
+  };
+}
+
+/* ---------- 6. World 地形构建(数据 + 绘制 + 固定障碍列表) ---------- */
+// 障碍物(树/岩石)= 建筑( movable:false ):占用表/碰撞/渲染全走建筑体系,玩家与建筑都不能踩/叠。
+// 避开默认建筑区(gx17..27, gy11..21)与水面,以免把默认建筑或玩家挤走。
+function buildWorld(scene){
+  var map=[],solid=[], y,x, i;
+  for(y=0;y<MH;y++){ map[y]=new Array(MW); solid[y]=new Array(MW); for(x=0;x<MW;x++){ map[y][x]=G1; solid[y][x]=false; } }
+  for(i=0;i<600;i++){ var xx=(i*7)%MW, yy=(i*13)%MH; map[yy][xx]=((i%3)===0?G2:((i&7)===0?GD:G1)); }
+  for(y=20;y<27;y++)for(x=5;x<13;x++){ map[y][x]=(((y+x)%3)?0x6aa9f0:WATER); solid[y][x]=true; }
+  var seed=7; function rng(){ seed=(seed*31+17)%9999; return seed/9999; }
+  var obstacles=[];
+  function farmArea(x,y){ return x>=17&&x<=27&&y>=11&&y<=21; }
+  for(var t2=0;t2<22;t2++){ var x2=(9+Math.floor(rng()*(MW-18))), y2=(9+Math.floor(rng()*(MH-14)));
+    if(!solid[y2][x2]&&!farmArea(x2,y2)){ obstacles.push({id:'tree', gx:x2, gy:y2}); } }
+  for(var rk=0;rk<18;rk++){ var x3=(Math.floor(rng()*MW)), y3=(Math.floor(rng()*MH));
+    if(!solid[y3][x3]&&!farmArea(x3,y3)){ obstacles.push({id:'rock', gx:x3, gy:y3}); } }
+  for(x=0;x<MW;x++) if(!solid[12][x]) map[12][x]=PATHC;
+  // 绘制地形(树/石头由建筑层画,这里只画地底)
+  var tg=scene.add.graphics(); for(y=0;y<MH;y++)for(x=0;x<MW;x++){ tg.fillStyle(map[y][x],1); tg.fillRect(x*TILE,y*TILE,TILE,TILE); }
+  return { map:map, solid:solid, obstacles:obstacles };
+}
+
+/* ---------- 7. Phaser 场景接线 ---------- */
+function init(){ this.map=[]; this.solid=[]; this.px=0; this.py=0; this.zoom=1; this.speed=230; this.keys=null; this.plAcc=0; this.plLastX=null; this.plLastY=null; this.mode='player'; this.cmdFocus=false; this.hoverName=''; this.panLock=false; this.panStamp=0; this.cmdHist=[]; this.cmdIdx=-1; this.cmdDraft=''; }
+function create(){
+  logl('CREATE start');
+  var world=buildWorld(this); this.map=world.map; this.solid=world.solid;
+  this.worldW=MAPW; this.worldH=MAPH; this.cameras.main.setBounds(0,0,MAPW,MAPH);
+
+  // 建筑控制器(障碍种子由 loadFrom 依存档合并撒入,管理员摆的障碍位置可持久化)
+  this.buildingsCtrl=new BuildingController(this,{TILE:TILE,MW:MW,MH:MH,solid:this.solid,defaults:DEFAULTS,obstacles:world.obstacles});
+
+  // 玩家
+  this.player=this.add.rectangle(0,0,34,34,0xd94f5a).setStrokeStyle(3,0xffffff,1);
+  this.face=this.add.circle(0,0,6,0xffffff);
+  var spawnP=function(gx,gy){
+    this.px=gx*TILE+TILE/2; this.py=gy*TILE+TILE/2;
+    this.player.setPosition(this.px,this.py); this.face.setPosition(this.px,this.py);
+    // 生成点也按视口居中(不露地图外):角色出生即在屏幕中间
+    var cam=this.cameras.main, zz=this.zoom||1;
+    cam.scrollX=Phaser.Math.Clamp(this.px-cam.width/2/zz, 0, Math.max(this.worldW-cam.width/zz,0));
+    cam.scrollY=Phaser.Math.Clamp(this.py-cam.height/2/zz, 0, Math.max(this.worldH-cam.height/zz,0));
+  }.bind(this);
+  spawnP(22,18);
+
+  // 拖动控制器(注入命中/落格/提示)
+  this.dragCtrl=new DragController(this);
+  this.dragCtrl.pick=function(wx,wy){ return pickBuilding(this.buildingsCtrl.buildings, wx, wy, this.mode); }.bind(this);
+  this.dragCtrl.onDrop=function(c){ return this.buildingsCtrl.snapAndSave(c); }.bind(this);
+  this.dragCtrl.hint=function(t){ this.hintT.setText(t); }.bind(this);
+  this.dragCtrl.logf=function(m){ logl(m); }.bind(this);
+  this.dragCtrl.dbgBox=document.getElementById('dbg');
+
+  // 相机控制器
+  this.camCtrl=new CameraController(this,{worldW:MAPW,worldH:MAPH});
+  this.camCtrl.zoom=this.zoom;
+
+  // 输入
+  this.keys=this.input.keyboard.addKeys({w:'W',a:'A',s:'S',d:'D',up:'UP',left:'LEFT',down:'DOWN',right:'RIGHT'});
+  this.input.on('wheel',function(p,e,dx,dy,ev){
+    // 鼠标坐标:优先用滚轮 DOM 事件(真实)算屏幕点;取不到则回退 Phaser 指针
+    var sx=null, sy=null, src='dom';
+    try{ if(ev && typeof ev.clientX==='number'){
+      var cr=this.game.canvas.getBoundingClientRect();
+      var xx=ev.clientX-cr.left, yy=ev.clientY-cr.top;
+      if(isFinite(xx)&&isFinite(yy)){ sx=xx; sy=yy; }
+    } }catch(err){ src='err'; }
+    if(sx==null){ sx=p.x; sy=p.y; src='ptr'; }
+    try{
+      this.camCtrl.setZoomAtPointer(sx, sy, dy); this.zoom=this.camCtrl.zoom;
+      logl('ZOOM '+this.camCtrl.zoom.toFixed(2)+' src='+src+' mouse='+Math.round(sx)+','+Math.round(sy));
+    }catch(err){ logl('ZOOMERR '+String(err)); }
+  }, this);
+  this.hintT=this.add.text(8,8,'',{font:'12px "Segoe UI"',fill:'#fff',backgroundColor:'rgba(0,0,0,.35)'}).setScrollFactor(0);
+  var bc=this.buildingsCtrl, dc=this.dragCtrl, cc=this.camCtrl;
+  this.dragCtrl.onObstacle=function(){ this.panLock=true; }.bind(this);
+  this.input.on('pointerdown',function(p){ if(!this.cmdFocus) dc.downHandler(p); }, this);
+  this.input.on('pointerup',function(p){ this.panLock=false; if(!this.cmdFocus) dc.upHandler(p); }, this);
+  // 悬浮提示:鼠标停留在建筑上显示建筑名(空气墙玩家模式不可见,不提示)
+  this.input.on('pointermove',function(p){
+    if(this.cmdFocus || dc.active()) return;
+    var b=findHover(this.buildingsCtrl.buildings, p.worldX, p.worldY, this.mode);
+    var nm=b?b.name:'';
+    if(nm!==this.hoverName){ this.hoverName=nm; this.hintT.setText(nm?('建筑·'+nm):''); }
+  }.bind(this));
+
+  // 命令输入栏:按 / 打开;输入框回车执行 / Esc 关闭;Tab 补全;上下键翻历史(最近10条);
+  // 输入焦点期间禁用 Phaser 键盘,以免吞掉 W/A/S/D 等输入
+  var cwrap=document.getElementById('cmdwrap'), cinput=document.getElementById('cmd');
+  var kb=(this.input&&this.input.keyboard)?this.input.keyboard:null;
+  cinput.addEventListener('keydown', function(ev){
+    ev.stopPropagation();                                   // 不让按键冒泡给 Phaser/页面
+    var v=cinput.value;
+    // Tab 补全:命令名(第一段) / 建筑ID(第二段,如 spawn 后)
+    if(ev.key==='Tab'){
+      ev.preventDefault();
+      var parts=v.trim().split(/\s+/);
+      var pool = (parts.length===1) ? Object.keys(CMDS) : (parts.length===2 ? Object.keys(DEFS) : null);
+      var partial = parts.length===1 ? parts[0] : parts[1];
+      if(pool && partial){
+        var matches=pool.filter(function(k){ return k.toLowerCase().indexOf(partial.toLowerCase())===0; });
+        if(matches.length===1) cinput.value = (parts.length===1?'':parts[0]+' ') + matches[0];
+        else if(matches.length>0 && this.hintT) this.hintT.setText((parts.length===1?'命令':'建筑')+'候选: '+matches.join(' '));
+      }
+      return;
+    }
+    // 方向键:翻历史
+    if(ev.key==='ArrowUp'){
+      ev.preventDefault();
+      if(this.cmdIdx===-1) this.cmdDraft=v;                    // 记住浏览前正在打的内容
+      if(this.cmdHist.length){
+        this.cmdIdx = (this.cmdIdx===-1) ? this.cmdHist.length-1 : (this.cmdIdx-1<0?0:this.cmdIdx-1);
+        cinput.value=this.cmdHist[this.cmdIdx];
+      }
+      return;
+    }
+    if(ev.key==='ArrowDown'){
+      ev.preventDefault();
+      if(this.cmdIdx!==-1){
+        this.cmdIdx++;
+        cinput.value = (this.cmdIdx>=this.cmdHist.length) ? this.cmdDraft : this.cmdHist[this.cmdIdx];
+        if(this.cmdIdx>=this.cmdHist.length) this.cmdIdx=-1;
+      }
+      return;
+    }
+    // 普通输入:停止历史导航,回到"正在打新命令"
+    if(ev.key.length===1) this.cmdIdx=-1;
+    if(ev.key==='Enter'){
+      var tx=cinput.value;
+      this.cmdFocus=false; if(kb)kb.enabled=true; cwrap.style.display='none'; this.cmdIdx=-1;
+      if(tx && tx.trim()){ this.cmdHist.push(tx); if(this.cmdHist.length>10) this.cmdHist=this.cmdHist.slice(-10); }
+      execCommand(this, tx);
+    }
+    else if(ev.key==='Escape'){
+      this.cmdFocus=false; if(kb)kb.enabled=true; cwrap.style.display='none'; this.cmdIdx=-1; this.hintT.setText('');
+    }
+  }.bind(this));
+  document.addEventListener('keydown', function(ev){
+    if(ev.key==='/' && ev.target && ev.target.tagName && ev.target.tagName.toLowerCase()!=='input' && !this.cmdFocus){
+      ev.preventDefault(); this.cmdFocus=true; if(kb)kb.enabled=false; this.cmdIdx=-1; this.cmdDraft='';
+      cwrap.style.display='block'; cinput.value=''; cinput.focus();
+    }
+  }.bind(this));
+
+  // 加载存档(异步):有存档用存档,否则默认;自动取景
+  fetch('/farmgame/layout',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
+    bc.loadFrom(j); document.getElementById('boot').textContent='大肥鱼农场 · 就绪 · 建筑='+bc.buildings.length+' · 障碍 '+world.obstacles.length; logl('LOAD saved buildings='+bc.buildings.length);
+  }).catch(function(){ bc.loadFrom({buildings:DEFAULTS}); document.getElementById('boot').textContent='大肥鱼农场 · 默认 · 建筑='+bc.buildings.length+' · 障碍 '+world.obstacles.length; logl('LOAD default buildings='+bc.buildings.length); });
+  document.getElementById('boot').textContent='大肥鱼农场 · 场景就绪';
+}
+function update(time,delta){
+  if(this.cmdFocus) return;                       // 命令输入期间:暂停游戏输入
+  var k=this.keys, d=delta/1000, sp=this.speed, vx=0, vy=0, dc=this.dragCtrl, cc=this.camCtrl;
+  if(k&&((k.up&&k.up.isDown)||(k.w&&k.w.isDown))) vy-=1;
+  if(k&&((k.down&&k.down.isDown)||(k.s&&k.s.isDown))) vy+=1;
+  if(k&&((k.left&&k.left.isDown)||(k.a&&k.a.isDown))) vx-=1;
+  if(k&&((k.right&&k.right.isDown)||(k.d&&k.d.isDown))) vx+=1;
+  if(vx&&vy){ vx/=1.414; vy/=1.414; }
+  var bc=this.buildingsCtrl;
+  var nxp=this.px+vx*sp*d; if(bc.rectClear(nxp,this.py,34,32)) this.px=nxp;
+  var nyp=this.py+vy*sp*d; if(bc.rectClear(this.px,nyp,32,34)) this.py=nyp;
+  this.player.setPosition(this.px,this.py); this.face.setPosition(this.px,this.py);
+  dc.update();                                   // 拖建筑跟随指针
+  cc.dragOn=dc.active();
+  var p=this.input.activePointer, panning=!cc.dragOn&&!this.panLock&&(p.isDown&&(Math.abs(p.movementX)+Math.abs(p.movementY)>0));
+  cc.update((vx||vy), panning, this.px, this.py, p);
+  // 空闲缓回:松手/停步超过 1.2s 后,镜头把角色带回屏幕正中(正在平移/拖建筑时不抢镜)
+  if(!(vx||vy) && !panning && !cc.dragOn && !this.cmdFocus){
+    if(!this.panStamp){ this.panStamp=time; }
+    else if(time-this.panStamp>1200){ cc.easeTo(this.px,this.py); }
+  } else { this.panStamp=time; }
+  // 玩家位置节流落盘:1s 一次上限,只在玩家坐标确实变了才写(顶墙不动不刷盘)
+  if(this.plAcc !== undefined && bc && bc.buildings.length && (vx||vy)){
+    this.plAcc += d;
+    if(this.plAcc >= 1){
+      this.plAcc = 0;
+      if(this.px !== this.plLastX || this.py !== this.plLastY){
+        this.plLastX=this.px; this.plLastY=this.py; bc.saveQuiet();
+      }
+    }
+  }
+}
+try { new Phaser.Game({type:Phaser.AUTO,parent:document.body,scale:{mode:Phaser.Scale.RESIZE,autoCenter:Phaser.Scale.CENTER_BOTH,width:window.innerWidth,height:window.innerHeight},backgroundColor:0x0b0e14,scene:{init:init,create:create,update:update}}); }
+catch(e){ document.getElementById('boot').textContent='FAIL 启动场景: '+e; }
+try{ logl('GAME create ok'); }catch(e){}
+</script>
+</body>
+</html>
