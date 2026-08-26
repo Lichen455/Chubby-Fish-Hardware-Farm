@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NBT 命令参考 - 大肥鱼农场 Wiki</title>
+<style>
+  :root{ --wiki:#f5f7f9; --paper:#fff; --line:#d4dbe3; --ink:#21262d; --sub:#68737f; --a:#3d6da8; --h:#1c2b3a; }
+  *{ box-sizing:border-box; }
+  body{ background:var(--wiki); color:var(--ink); font-family:"Microsoft YaHei","Segoe UI",sans-serif; margin:0; padding:0 0 80px; font-size:14px; }
+  .wrap{ max-width:920px; margin:0 auto; padding:16px; }
+  header.pg{ background:#1c2b3a; color:#fff; padding:18px 0; box-shadow:0 2px 8px rgba(0,0,0,.15); }
+  header.pg .wrap{ padding:0 16px; }
+  header.pg h1{ margin:0; font-size:20px; }
+  header.pg .sub{ color:#bcd; margin:4px 0 0; font-size:12px; }
+  h2{ font-size:18px; color:var(--h); border-bottom:2px solid #e0e6ec; padding:16px 0 8px; margin:26px 0 10px; }
+  h3{ font-size:15px; color:var(--a); margin:18px 0 6px; }
+  .box{ border:1px solid var(--line); background:var(--paper); border-radius:8px; padding:14px 16px; margin:12px 0; box-shadow:0 1px 2px rgba(0,0,0,.04); }
+  .box b.main{ display:block; color:var(--sub); font-size:12px; text-transform:uppercase; letter-spacing:.5px; margin-bottom:6px; }
+  table{ width:100%; border-collapse:collapse; background:var(--paper); margin:10px 0; }
+  th,td{ border:1px solid var(--line); padding:8px 10px; text-align:left; vertical-align:top; }
+  th{ background:#eef1f5; color:var(--h); }
+  pre{ background:#f6f8fa; border:1px solid #e4e9ef; border-radius:6px; padding:12px 14px; overflow:auto; font:13px/1.6 Consolas,monospace; margin:8px 0; }
+  code{ font-family:Consolas,monospace; background:#eef2f7; padding:1px 5px; border-radius:4px; font-size:.92em; }
+  pre code{ background:none; padding:0; }
+  .good{ background:#eaf7ec; border:1px solid #b7e2b9; border-radius:6px; padding:8px 12px; margin:8px 0; }
+  .warn{ background:#fdf3e7; border:1px solid #edc78a; border-radius:6px; padding:8px 12px; margin:8px 0; }
+  .info{ background:#eaf3fd; border:1px solid #b8d5f2; border-radius:6px; padding:8px 12px; margin:8px 0; }
+  a{ color:var(--a); text-decoration:none; }
+  .toc{ background:var(--paper); border:1px solid var(--line); border-radius:8px; padding:12px 16px; }
+  .toc b{ display:block; margin-bottom:6px; color:var(--h); }
+  .toc ol{ margin:0; padding-left:20px; font-size:13px; line-height:1.8; }
+  footer{ margin-top:40px; text-align:center; color:#9aa4ad; font-size:12px; }
+</style>
+</head>
+<body>
+<header class="pg"><div class="wrap">
+  <h1>NBT 命令参考</h1>
+  <div class="sub">大肥鱼农场 Wiki · 对象是壳，NBT 是数据（仿 Minecraft Wiki 风格）</div>
+</div></header>
+
+<div class="wrap">
+<div class="toc">
+<b>内容</b>
+<ol>
+<li><a href="#fields">字段详解（默认值表）</a></li>
+<li><a href="#fields-demo">示例：一栋民居的完整 NBT</a></li>
+<li><a href="#farm">耕地与作物（种地系统）</a></li>
+<li><a href="#mk">命令 /mk —— 生成建筑</a></li>
+<li><a href="#nbt">命令 /nbt —— 读 / 写</a></li>
+<li><a href="#select">选择器</a></li>
+<li><a href="#types">值类型</a></li>
+<li><a href="#door">门（进别的维度）</a></li>
+<li><a href="#items">物品栏与互动（右键=互动键）</a></li>
+<li><a href="#cheat">调试命令速查（一堆配方）</a></li>
+</ol>
+</div>
+
+<h2 id="fields">① 字段详解（缺项自动补默认）</h2>
+<div class="box"><b class="main">字段表</b>
+<table>
+<tr><th>字段</th><th>默认</th><th>含义</th></tr>
+<tr><td><code>uid</code></td><td>自动 <code>b1000+</code></td><td>这栋的唯一编号，重启不撞号。<b>保护：不可覆盖</b>。</td></tr>
+<tr><td><code>type</code></td><td><code>custom</code></td><td>模板名。写已知名（house/store…）从 DEFS 拿该类型默认；没写就是无模板的 <code>custom</code>。</td></tr>
+<tr><td><code>name</code></td><td><code>type</code> 或 <code>custom</code></td><td>显示名（挂上去的名字）。</td></tr>
+<tr><td><code>color</code></td><td><code>0x777777</code></td><td>建筑颜色，用十六进制整数（存成十进制数字，如 9394734 = 0x8f5a2e）。</td></tr>
+<tr><td><code>size</code></td><td><code>{tw:1, th:1}</code></td><td>占地，<code>tw</code>=宽几格、<code>th</code>=高几格。改它 → 当场重算占地和门。</td></tr>
+<tr><td><code>movable</code></td><td><code>true</code></td><td>玩家能不能拖动这栋。</td></tr>
+<tr><td><code>ghost</code></td><td><code>false</code></td><td>空气墙：仅有管理员时显边界（玩家模式隐形、不可踩）。</td></tr>
+<tr><td><code>label</code></td><td><code>true</code></td><td>是否显示名字标签。</td></tr>
+<tr><td><code>pos</code></td><td>玩家身边最近空格</td><td>这栋的"左上格"坐标 <code>{gx, gy}</code>；换算成世界像素 = 格号 × 40。</td></tr>
+<tr><td><code>door</code></td><td>无</td><td>门（见 ⑧）：<code>local</code> 门标局部坐标 + <code>to</code> 进哪个维度、站在哪像素。</td></tr>
+<tr><td><code>till</code></td><td>无</td><td>已耕地专属：<code>{tilled:true}</code> = 这块地翻过、能种（见 ③）。</td></tr>
+<tr><td><code>growth</code></td><td>无</td><td>作物专属：<code>crop</code>+<code>progress</code>+<code>watered</code>+<code>stage</code>（见 ③）。</td></tr>
+</table>
+</div>
+<div class="info">运行时会额外持有"壳"字段（容器/图形）——那不是数据，不存盘；一切可保存的都在 NBT。</div>
+
+<h2 id="fields-demo">② 示例：一栋民居的完整 NBT</h2>
+<pre><code>{
+  "type":"house",
+  "name":"民居",
+  "color":9394734,         /* = 0x8f5a2e, 建筑的颜色 */
+  "size":{"tw":3,"th":3},  /* 占地 3×3 格 */
+  "door":{
+     "local":{"x":100,"y":60},              /* 门标在"这栋自己容器"里的局部坐标(px) */
+     "to":   {"scene":"house","enterX":340,"enterY":660}  /* 进门→house, 站 (8格+半)×40, (16格+半)×40 */
+  },
+  "movable":true,
+  "ghost":false,
+  "label":true,
+  "pos":{"gx":20,"gy":8},   /* 这栋左上位于(20,8)格 */
+  "uid":"b1031"
+}</code></pre>
+<div class="good">看懂它 = 看懂任何建筑：改 <code>name/color/size/door/pos</code> 用 <code>/nbt</code> 就地生效 + 落盘。</div>
+
+<h2 id="farm">③ 耕地与作物（种地系统）</h2>
+<div class="box"><b class="main">概念：田 = 建筑 (id:field)；作物长在田的 NBT 里</b>
+<p>种地两步都在<b>田</b>上（只有 <code>field</code> 能种；树/房子等非田建筑即使被写入 <code>till/growth</code>，加载时会被自动裁掉——防"树上收小麦"）。</p>
+<table>
+<tr><th>字段</th><th>写法</th><th>含义</th></tr>
+<tr><td><code>till</code></td><td><code>{tilled:true}</code></td><td>这块田翻过了（视觉变浅褐色）。<code>/plant</code> 播种时自动写。</td></tr>
+<tr><td><code>growth.crop</code></td><td><code>"wheat"</code></td><td>种的哪种作物（ID 见 CROPS：wheat）。</td></tr>
+<tr><td><code>growth.progress</code></td><td><code>0</code>..<code>1</code></td><td><b>生长进度，权威数据</b>（4 位小数）。成熟 = 1。每秒 += 作物 rate；上了水 ×1.5。</td></tr>
+<tr><td><code>growth.watered</code></td><td><code>true/false</code></td><td>有没有浇水（当前给 1.5 倍速；水壶工具"待接入"）。</td></tr>
+<tr><td><code>growth.stage</code></td><td><code>0..5</code></td><td>阶段镜像，永远由 progress 现算回写（0=苗 → 5=熟），方便 /nbt 用肉眼看。</td></tr>
+<tr><td><code>harvest</code></td><td>作物注册表里</td><td>（不是字段）每个作物定义了熟后收什么：<code>{item:"wheat", n:3}</code>。</td></tr>
+</table>
+<b class="main">作物注册表 CROPS(build 里)</b>
+<table>
+<tr><th>作物</th><th>rate</th><th>成熟</th><th>阶段阈值 stages</th><th>每阶段材质色 frames</th><th>收获</th></tr>
+<tr><td>wheat 小麦</td><td><code>1/50</code>（50s）</td><td>progress=1</td><td>0.2 / 0.4 / 0.6 / 0.8 / 1.0</td><td>深绿 → 淡绿 → 黄绿 → 黄 → 金黄</td><td>🌾 wheat ×3</td></tr>
+</table>
+<b class="main">阶段 = 数 progress 过了几个阈值（纯函数，不存）</b>
+<pre><code>progress 0.00~0.19 → stage 0(苗)     0.80~0.99 → stage 4
+0.20~0.39 → stage 1                  ≥1.00        → stage 5 = 成熟(可收)
+0.40~0.59 → stage 2                  每阶段材质色都不一样(5 帧),熟了金黄
+0.60~0.79 → stage 3</code></pre>
+<div class="warn"><b>别再写/想 plantedAt（时间制）</b>：老档里残留的 <code>plantedAt</code> 启动时会被 <code>ensureGrowthProgress</code> 自动折成 progress 然后 <b>delete</b>。只能写 progress。</div>
+</div>
+<div class="box"><b class="main">播种 / 收获 / 浇水 怎么操作</b>
+<table>
+<tr><th>操作</th><th>命令 / 键</th><th>效果</th></tr>
+<tr><td>开一块田</td><td><code>/mk field</code></td><td>生成一块已耕地（偏北放你身边）。</td></tr>
+<tr><td>播种</td><td><code>/plant wheat</code></td><td>给离你最近的一块田播种（只认 field）。</td></tr>
+<tr><td>浇 1.5 倍速</td><td><code>/nbt &lt;uid&gt; set {growth:{crop:"wheat", progress:0.5, watered:true}}</code></td><td>临时测试用（注意 set 会整体替换 growth，crop/progress 都要带上）；正式水壶"待接入"。</td></tr>
+<tr><td>立马成熟（调进度）</td><td><code>/nbt &lt;uid&gt; set {growth:{crop:"wheat",progress:1}}</code></td><td>直接把进度拉满，一帧后变金黄。测收获最方便。</td></tr>
+<tr><td>收获</td><td><b>右键</b>点那块熟的田</td><td>互动键=右键：加 🌾 wheat×3 进背包，田复原为已耕色，growth 被删。</td></tr>
+</table>
+</div>
+
+<h2 id="mk">④ 命令 /mk —— 生成建筑</h2>
+<div class="box"><b class="main">Syntax</b>
+<pre><code>/mk house                          &lt;类型&gt; 直接模板造
+/mk house name=小楼 color=0x8f5aee  &lt;类型&gt; + 覆盖字段
+/mk {name:"小屋",color:0x8f5aee}    {NBT} 整包直接生成（无 ID → custom）</code></pre>
+</div>
+<div class="box"><b class="main">Arguments</b>
+<table>
+<tr><th>参数</th><th>类型</th><th>行为</th></tr>
+<tr><td><code>{…}</code></td><td>NBT</td><td>整包定义；缺项走默认。</td></tr>
+<tr><td><code>type</code></td><td>字面</td><td>模板名（可留空）→ custom。</td></tr>
+<tr><td><code>key=val</code></td><td>键值</td><td>覆盖单个字段；点路径简写 <code>door.local.x=80</code>；hex/数字/布尔自动识别。</td></tr>
+</table>
+<b class="main">Behaviour（产出）</b>
+<p>反馈给 <code>uid</code>、<code>type</code>、坐标；日志 <code>MK {…}</code>。不写 <code>pos</code> → 自动在<b>你正上方（偏北）</b>找身边最近空格（<code>findFreeNear</code>），撞墙/没空再换；写 <code>pos</code> 就钉在那儿。
+非田模板写 <code>till/growth</code> 会被 <code>add()</code> 自动裁掉。</p>
+</div>
+
+<h2 id="nbt">⑤ 命令 /nbt —— 读 / 写</h2>
+<div class="box"><b class="main">Syntax</b>
+<pre><code>/nbt [select]                   查看
+/nbt [select] &lt;key&gt; &lt;value&gt;    写单个键
+/nbt [select] set {…}           批量写</code></pre>
+<b class="main">示例</b>
+<pre><code>/nbt @p
+/nbt b1003
+/nbt list
+/nbt @p size.tw 4
+/nbt @p set {name:"大屋", color:0x22cc88, size:{tw:4,th:2}}
+/nbt <field-uid> set {growth:{crop:"wheat", progress:1, watered:false}}</code></pre>
+<b class="main">Behaviour</b>
+<p>写入后<b>就地重建 + 落盘</b>；<code>uid</code> 受保护（<code>type</code> 可写但要改类型请用 <code>/mk</code> 另造）。</p>
+</div>
+
+<h2 id="select">⑥ 选择器</h2>
+<table>
+<tr><th>写法</th><th>效果</th></tr>
+<tr><td><code>@p</code> / 省略</td><td>离玩家最近那栋</td></tr>
+<tr><td><code>b1003</code></td><td>uid 精确</td></tr>
+<tr><td><code>house</code> / <code>green</code></td><td>按类型找（第一栋）</td></tr>
+<tr><td><code>list</code></td><td>列出全部 uid / 类型 / 坐标</td></tr>
+</table>
+
+<h2 id="types">⑦ 值类型</h2>
+<table>
+<tr><th>类型</th><th>写法</th><th>例子</th><th>对应字段</th></tr>
+<tr><td>字符串</td><td>引号包裹</td><td><code>"小屋"</code></td><td>name</td></tr>
+<tr><td>数字</td><td>直接写</td><td><code>4</code>、<code>1.5</code></td><td>size.tw、progress</td></tr>
+<tr><td>十六进制色</td><td><code>0x…</code></td><td><code>0x8f5aee</code></td><td>color</td></tr>
+<tr><td>布尔</td><td><code>true / false</code></td><td><code>movable:false</code></td><td>movable/ghost/label/watered</td></tr>
+<tr><td>嵌套对象</td><td><code>{…}</code></td><td><code>size:{tw:4,th:2}</code></td><td>size/door/till/growth</td></tr>
+<tr><td>点路径简写</td><td><code>a.b.c=val</code></td><td><code>door.local.x=80</code></td><td>命令 key=val 时</td></tr>
+</table>
+
+<h2 id="door">⑧ 门（进别的维度）</h2>
+<div class="box"><b class="main">Syntax 例</b>
+<pre><code>/mk house door.local.x=100 door.local.y=60 door.to.scene=house door.to.enterX=340 door.to.enterY=660
+# 等价一包:
+/mk {type:"house", door:{local:{x:100,y:60}, to:{scene:"house",enterX:340,enterY:660}}}</code></pre>
+<b class="main">Behaviour</b>
+<p><code>local</code> = 门标在这栋里的局部坐标（px，0.2 格吸附）；<code>to</code> = 进哪个维度 + 站哪像素。
+踩门标那块（判定=视觉=同一小矩形）就切过去、到 <code>enterX/enterY</code>。
+管理员还能 <code>/door</code> 进出"编辑门"工具，拖动门标（0.2 格吸附）。</p>
+</div>
+
+<h2 id="items">⑨ 物品栏与互动（右键=互动键）</h2>
+<div class="box"><b class="main">命令</b>
+<table>
+<tr><th>命令</th><th>行为</th></tr>
+<tr><td><code>/give &lt;物品ID&gt; [数量]</code></td><td>往物品栏加物品（/help 列 ID）</td></tr>
+<tr><td><code>/clear</code></td><td>清掉"当前选中格子"的物品</td></tr>
+<tr><td><code>/clear all</code></td><td>清空整个物品栏</td></tr>
+<tr><td><code>/clear &lt;物ID&gt; [数量]</code></td><td>清指定物品（可带数量）</td></tr>
+<tr><td><b>E 键</b></td><td>使用当前装备（第一格）→ 它的 <code>use(s)</code> 钩子（锄头/水壶待接入）</td></tr>
+<tr><td><b>右键</b></td><td><b>互动键</b>：指针落在已熟的作物（田）上 → 收获；现在唯一用法。</td></tr>
+</table>
+</div>
+
+<h2 id="cheat">⑩ 调试命令速查（一堆配方）</h2>
+<div class="box"><b class="main">先记住</b>
+<table>
+<tr><th>事</th><th>命令</th></tr>
+<tr><td>看全部命令+ID</td><td><code>/help</code></td></tr>
+<tr><td>模式</td><td><code>/mode admin</code>（可拖一切/看空气墙）· <code>/mode player</code>（只能拖可拖的）</td></tr>
+</table>
+</div>
+<div class="box"><b class="main">生成各种建筑（一行一个，最常用的调试）</b>
+<pre><code>/mk house                     # 民居 3×3（模板）
+/mk store                     # 仓库 2×2
+/mk green                     # 温室 2×2
+/mk well                      # 水井 2×2
+/mk field                     # 已耕地 1×1（种地用）
+/mk field field_1 name=北田   # 命名，方便 /nbt list 找
+/mk tree                      # 树（不可拖）
+/mk rock                      # 岩石（不可拖）
+/mk airwall                   # 空气墙（admin 才显边界）
+/mk house name=小楼 color=0x8f5aee size.tw=4 size.th=4   # 任意改造
+/mk {type:"custom", name:"雕像", color:0x5fa8ff, size:{tw:2,th:2}}</code></pre>
+<b class="main">种地一条龙（从零到收获）</b>
+<pre><code>/mk field                      # 1) 开一块田（多点几块也行）
+/plant wheat                   # 2) 给最近那块田播种（只认 field）
+/nbt list                      # 3) 看田的 uid（field 那行）
+/nbt b1005                     #    或直接看某块田的 growth
+/nbt b1005 set {growth:{crop:"wheat", progress:1, watered:false}}   # 4) 拉满进度(整包替换 growth, crop 一起带上) → 一秒后金黄
+# 或 5) 耐心等：progress 每秒 += 1/50，50 秒熟；上水 1.5 倍
+# 6) 右键 点那块金黄的田 → 收获 🌾 wheat ×3 进背包，田复原
+/give wheat 10                 #   不种也行，直接加小麦
+/clear wheat 3                 #   清掉手里的小麦</code></pre>
+<b class="main">看 / 清 / 拆</b>
+<pre><code>/nbt list                      # 全部 uid / 类型 / 坐标
+/nbt @p                        # 最近那栋的整包 NBT
+/nbt @p name 大屋              # 改名
+/nbt @p color 0x22cc88         # 改色（就地生效）
+/nbt @p set {size:{tw:4,th:2}, movable:true}   # 批量改
+/destroy                       # 删离你最近的一栋
+/destroy all                   # 全清（含固定障碍，慎用）
+/clear all                     # 清空背包</code></pre>
+<b class="main">摆一扇"进屋再出来"的门</b>
+<pre><code>/mk house door.local.x=100 door.local.y=60 door.to.scene=house door.to.enterX=340 door.to.enterY=660
+# 踩屋里门格(h:6,16)回农场; 屋里再来一栋带门回 farm 也行(enterX/enterY 用农场坐标)</code></pre>
+<div class="warn">改完 <code>farm-game.html</code> 页面要看新效果？页面被插件缓存，必须<b>重启 DSH</b> 才读新文件。← 最容易"看起来没改"的坑。</div>
+</div>
+
+<div class="good">命令反馈显示在左下反馈条（自动换行、4 秒淡出），不会被物品栏挡住。</div>
+
+<footer>大肥鱼农场 Wiki · NBT 命令参考 · 对象是壳，NBT 是数据。· 2026</footer>
+</div>
+</body>
+</html>

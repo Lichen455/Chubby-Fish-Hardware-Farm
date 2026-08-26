@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>大肥鱼农场 · 开发指南（物品 · 建筑 · 维度）</title>
+<style>
+  :root { --bg:#0c1016; --panel:#141b26; --line:#263141; --ink:#e6edf6; --dim:#9fb2c4; --accent:#ffdd66; --blue:#66a7ff; --green:#8ae08a; --red:#ff8a8a; }
+  * { box-sizing:border-box; }
+  body { background:var(--bg); color:var(--ink); font-family:"Segoe UI","Microsoft YaHei",sans-serif; margin:0; padding:0 0 60px; }
+  .wrap { max-width:960px; margin:0 auto; padding:0 20px; }
+  header { position:sticky; top:0; background:#0a0e14e6; border-bottom:1px solid var(--line); backdrop-filter:blur(6px); z-index:10; }
+  header .wrap { display:flex; align-items:center; gap:14px; }
+  header .logo { font-size:20px; }
+  header h1 { font-size:15px; margin:0; }
+  header nav a { color:var(--dim); text-decoration:none; font-size:12px; margin-left:10px; } header nav a:hover{ color:var(--accent); }
+  h2 { border-left:4px solid var(--accent); padding:2px 0 2px 10px; margin:38px 0 10px; font-size:19px; color:var(--accent); }
+  h3 { color:var(--blue); font-size:15px; margin:22px 0 6px; }
+  p,li { font-size:14px; line-height:1.7; color:var(--dim); }
+  b,strong { color:var(--ink); }
+  table { width:100%; border-collapse:collapse; margin:10px 0; font-size:13px; }
+  th,td { border:1px solid var(--line); padding:7px 10px; text-align:left; }
+  th { background:#182231; color:var(--accent); }
+  td { color:var(--dim); }
+  pre { background:#0a0d12; border:1px solid var(--line); border-radius:10px; padding:12px 16px; overflow-x:auto; font-family:Consolas,"Cascadia Mono",monospace; font-size:13px; line-height:1.6; margin:10px 0; }
+  code { font-family:Consolas,"Cascadia Mono",monospace; font-size:0.92em; background:#182231; padding:1px 6px; border-radius:5px; color:var(--blue); }
+  pre code { background:none; padding:0; color:var(--green); }
+  .note { background:#10202a; border:1px solid #1f4663; border-radius:10px; padding:10px 14px; font-size:13px; color:#cfe3f5; margin:12px 0; }
+  .warn { background:#231818; border:1px solid #5a2b2b; border-radius:10px; padding:10px 14px; font-size:13px; color:#f5c9c9; margin:12px 0; }
+  footer { margin-top:50px; text-align:center; color:#556; font-size:12px; }
+  @media (max-width:600px){ .wrap{padding:0 10px;} }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <span class="logo">🌾</span>
+    <h1>大肥鱼农场 · 开发指南（物品 / 建筑 / 维度）</h1>
+    <nav><a href="#items">物品</a> <a href="#buildings">建筑</a> <a href="#dimensions">维度·场景</a> <a href="#cave">新维度例子</a> <a href="#commands">命令教程</a></nav>
+  </div>
+</header>
+
+<div class="wrap">
+
+<h2 id="items">1 物品（Inventory / Items）</h2>
+<h3>1.1 概念</h3>
+<ul>
+<li><b>ITEMS</b> 是"物品模板"注册表（在 farm-game.html 开头）。每种物品 = 一行。</li>
+<li><b>Item</b> 是"栏里那一摞/那一件"的实例：同 id 在物品栏里<b>合并计数</b>（栈），工具类 `stack:false` 只能持一件。</li>
+<li><b>物品栏是全局共用</b>：农场/民居共用一份，存进存档 `layoutStore.inventory`。</li>
+<li>每个物品带一个 <code>state</code> 小袋（像建筑的 NBT）：作物熟度等可以放这。</li>
+</ul>
+<h3>1.2 加新物品（就加一行）</h3>
+<pre><code>ITEMS = {
+  wheat: { id:"wheat", name:"小麦", icon:"🌾", kind:"material", stack:true, max:99,
+           use: null },   // use 是该物品在场景上的行为钩子
+  seed:  { id:"seed",  name:"种子", icon:"🌱", kind:"seed", stack:true, max:255,
+           use:function(s){ /* 种地:消耗1,在地里长出作物 */ } },
+  hoe:   { id:"hoe",   name:"锄头", icon:"🪓", kind:"tool", max:1,            // max:1 = 唯一件
+           use:function(s){ /* 开垦耕地 */ } }
+}</code></pre>
+<h3>1.3 命令</h3>
+<pre><code>/give wheat 5      # 往物品栏加
+/help              # 列表里能看到物品 ID</code></pre>
+<h3>1.4 使用</h3>
+<p>E 键使用"当前装备"（物品栏第一格）→ 调它的 <code>use(s)</code>。现在都是占位提示，后面挂种地/浇水。</p>
+<div class="note">「右键收建筑进背包 / 拖出放回」还没做（规划在 P3）：那时物品会多一种 <code>kind:'build'</code>，里面包着那栋的 NBT，放回时直接重建。</div>
+
+<h2 id="buildings">2 建筑（Buildings / NBT）</h2>
+<h3>2.1 概念</h3>
+<ul>
+<li><b>建筑 = 空壳 + 一袋 NBT</b>。壳只有运行时的图形引用（容器/精灵），一切可保存的数据都在 <code>nbt</code>。</li>
+<li><b>DEFS</b> 是"每种建筑的默认 NBT 模板"；<code>makeNBT</code> 把 模板⊕存档 合成整包，<code>add()</code> 按 NBT <b>物化</b>。</li>
+<li>字段见《NBT 命令参考》§1 默认值表（uid/type/name/color/size/movable/ghost/label/pos/door）。</li>
+<li>门 = <code>door</code> 组件（local+to）→ 触发进别的维度。</li>
+</ul>
+<h3>2.2 加新建筑类型（就一行 + 可选）</h3>
+<pre><code>DEFS.fountain = { id:"fountain", name:"喷泉", color:0x5fa8ff, tw:2, th:2 }  // 摆型的
+DEFS.villa   = { id:"villa", name:"别墅", color:0x8f5aee, tw:4, th:4,
+                 door:{ local:{x:2*TILE+TILE/2, y:1*TILE+TILE/2},
+                        to:{scene:"house", enterX:…, enterY:…} } }          // 带门的
+</code></pre>
+<h3>2.3 生命周期</h3>
+<pre><code>add() ─ 物化(画/占位/门触发) ─ serialize()(把壳写回 nbt) ─ saveFull() 落盘
+loadFrom() ─ makeNBT(合并默认+档) ─ add()
+/nbt 写 → rematerialize() 就地重建(改名/色/尺寸/门当场生效) + 落盘</code></pre>
+
+<h3>2.4 耕地与作物（种地系统）——只长在"田"上</h3>
+<p>种地全在田（<code>field</code>）上：田是建筑，作物长在田的 NBT 里。字段：<code>till:{tilled:true}</code>（翻过）、<code>growth:{crop, progress, watered, stage}</code>。</p>
+<ul>
+<li><b>progress 是权威进度（0..1，4 位小数）</b>——成熟=1；每秒 += 作物 <code>rate</code>，上水 ×1.5。阶段永远是 <code>stage = 数 progress 过了几个阈值</code>（纯函数现算，镜像回写 <code>growth.stage</code> 方便看）。</li>
+<li>作物注册表 <code>CROPS</code>（wheat：rate 1/50 → 50s 熟；阈值 stages 0.2/0.4/0.6/0.8/1.0；每阶段材质色 frames 5 帧，熟=金黄；harvest 收 🌾 wheat×3）。</li>
+<li><b>右键=互动键</b>：指针点在已熟的田上即收获——加背包、田复原（growth 被删）、落盘。</li>
+<li>加载时非田建筑身上的 <code>till/growth</code> 会被 <code>add()</code> 自动裁掉（防"树上收小麦"）；<code>plantedAt</code> 老字段也自动折成 progress 后删除。</li>
+</ul>
+<pre><code>/mk field                              # 开一块田
+/plant wheat                           # 给最近一块田播种
+/nbt b1005 set {growth:{crop:"wheat", progress:1, watered:false}}   # 拉满进度(整包替换 growth, 带 crop)→ 右键收
+/nbt b1005 set {growth:{crop:"wheat", watered:true}}                # 临时上水 1.5 倍(记住:set 会整体替换 growth)</code></pre>
+
+<h2 id="dimensions">3 维度 / 场景（Scenes）</h2>
+<h3>3.1 概念</h3>
+<p>一张地图 = 一个<b>维度</b>（场景）。玩家从门/传送点切过去，<b>每个维度有自己的地形 + 建筑 + 玩家位置</b>，各存一份。</p>
+<table>
+<tr><th>现在有的维度</th><th>怎么做</th></tr>
+<tr><td>farm（户外 48×36）</td><td><code>buildWorld</code>：草地/水/树/石头 + 默认建筑 + 障碍</td></tr>
+<tr><td>house（民居室内）</td><td><code>buildHouseWorld</code>：木地板房间 + 墙(固体) + 家具(默认建筑)</td></tr>
+</table>
+<h3>3.2 民居室内是怎么做出来的（你问的重点）</h3>
+<ol>
+<li>玩家踩到 farm 里"民居"的<b>门格</b>（那块亮黄判定）→ <code>switchScene({scene:'house', enterX, enterY})</code>，淡出切进。</li>
+<li>进 house 前，程序记住 <b>returnPoint</b> = 农场民居门格的<b>世界坐标</b>（这样回家能"正好站在门口"）。</li>
+<li><code>activateScene('house', spawnOver)</code>：
+  <ul>
+  <li>先清掉旧地形/旧建筑（<code>clearUI + 销毁地形画布</code>）</li>
+  <li>用 <code>buildHouseWorld</code> 建室内：房间地板可走，墙 = 固体，房间外是"虚空"(固体) 走不出去</li>
+  <li>用 <code>HOUSE_DEFAULTS</code> 摆家具（床/桌/灶台/地毯）</li>
+  <li>玩家在 <code>enterX/enterY</code> 生成并居中</li>
+  </ul></li>
+<li>house 里的墙有个<b>门格</b>（<code>sceneTriggers.house</code> 的 house-exit 触发）→ 踩它 → 回 farm（用 returnPoint 站回民居门口）。</li>
+<li>存档：<code>layoutStore.scenes.farm.buildings</code> 和 <code>.house.buildings</code> 各存一份；<code>player.scene</code> 记你现在在哪个维度。</li>
+</ol>
+
+<h3 id="cave">3.3 加一个新维度（例：洞穴 cave）</h3>
+<p>四步就能有第二个维度：</p>
+<pre><code>1) 建维度地形(仿 buildHouseWorld):
+function buildCaveWorld(scene){
+  var map=[],solid=[]; // 48×36,全固体=岩壁
+  // 洞穴房间:镂空几格可走,房间外缝隙=水/石头(固体)
+  drawCaveFloor(map,solid);
+  scene.terrainG = 画进去的 graphics;
+  return { map, solid, obstacles:[] };
+}
+
+2) 在 sceneTriggers 加一个地表入口(山洞门格):
+sceneTriggers.cave = [ { id:'cave-door', gx:…, gy:…, gw:1, gh:1 } ];
+
+3) activateScene 里认 cave:
+else if(key==='cave') w = buildCaveWorld(this); defaults 给 CAVE_DEFAULTS
+
+4) 玩家的门/回程:
+// farm 里有栋石头房子 door.to.scene='cave'；cave 里放一出口触发经 returnPoint 回 farm
+// layoutStore.scenes 首次进入自动建,不用手动预建
+</code></pre>
+<p>关键点：<b>多维度 = 多地形构建函数 + 多默认建筑 + 多触发器</b>；玩家、存档、门的路由共用一套。想换维度大小（不是 48×36）时，后续把 worldW/H 也放进每个维度的定义里。</p>
+
+<div class="warn">当前所有维度都用同一地图界 48×36；`buildHouseWorld` 里我把可走区限制成房间，房间外是固体 — 想要真正"不同大小"的维度，等做洞穴时我把 worldW/H 也做成每个维度自己的。</div>
+
+<h2 id="commands">4 命令教程（上手用）</h2>
+<h3>4.1 命令总表</h3>
+<table>
+<tr><th>命令</th><th>干什么</th></tr>
+<tr><td><code>/help</code></td><td>列出全部命令 + 建筑/物品 ID 表</td></tr>
+<tr><td><code>/mode admin|player</code></td><td>切管理员/玩家</td></tr>
+<tr><td><code>/spawn &lt;类型&gt;</code></td><td>在玩家附近召唤一栋默认建筑</td></tr>
+<tr><td><code>/mk {…}</code></td><td>用一包 NBT 直接生成（缺项走默认）</td></tr>
+<tr><td><code>/nbt</code></td><td>读 / 写任意建筑的 NBT（就地重建 + 落盘）</td></tr>
+<tr><td><code>/give &lt;物品ID&gt; [数量]</code></td><td>往物品栏加物品</td></tr>
+<tr><td><code>/plant &lt;作物ID&gt;</code></td><td>给最近一块<b>已耕的田</b>播种（只认 field）</td></tr>
+<tr><td><code>/clear [all|&lt;物ID&gt; [数量]]</code></td><td>清背包（默认选中格；all 全清）</td></tr>
+<tr><td><code>/destroy [all]</code></td><td>删最近一栋；all 全清（含障碍）</td></tr>
+<tr><td><b>右键</b></td><td><b>互动键</b>：点已熟的田 → 收获作物进背包</td></tr>
+<tr><td><code>/door</code></td><td>管理员：编辑门的位置（拖门标，0.2 格吸附）</td></tr>
+</table>
+
+<h3>4.2 /mk — 生成建筑（三种写法等价）</h3>
+<pre><code>/mk house                              # 模板造
+/mk house name=小楼 color=0x8f5aee      # 模板 + 覆盖
+/mk {name:"小屋", color:0x8f5aee}       # 直接一包 NBT（无 ID 也行 → custom）</code></pre>
+<table>
+<tr><th>参数</th><th>类型</th><th>说明</th></tr>
+<tr><td><code>{…}</code></td><td>NBT</td><td>整包定义；缺项走默认表（见 §1）</td></tr>
+<tr><td><code>type</code></td><td>字面</td><td>模板名（可留空）</td></tr>
+<tr><td><code>key=val</code></td><td>键值</td><td>覆盖单个字段；点路径简写 <code>door.local.x=80</code></td></tr>
+</table>
+
+<h3>4.3 /nbt — 读 / 写（选择器 + 批量 set）</h3>
+<pre><code>/nbt @p                              # 查看最近那栋
+/nbt b1003                           # 按 uid
+/nbt list                            # 列出全部 uid/类型/坐标
+/nbt @p size.tw 4                    # 写单个键
+/nbt @p set {name:"大屋", color:0x22cc88, size:{tw:4,th:2}}   # 批量
+/nbt b1003 set {door:{local:{x:40,y:60}, to:{scene:"house",enterX:340,enterY:660}}}</code></pre>
+<p>写入后<b>就地重建 + 落盘</b>；<code>uid</code>、<code>type</code> 受保护。</p>
+
+<h3>4.4 选择器（仿 MC）</h3>
+<table>
+<tr><th>写法</th><th>效果</th></tr>
+<tr><td><code>@p</code> / 省略</td><td>离玩家最近那栋</td></tr>
+<tr><td><code>b1003</code></td><td>uid 精确</td></tr>
+<tr><td><code>house</code> / <code>green</code></td><td>按类型找（第一栋）</td></tr>
+<tr><td><code>list</code></td><td>列出全部 uid/类型/坐标</td></tr>
+</table>
+
+<h3>4.5 值类型（在 NBT 里怎么写）</h3>
+<table>
+<tr><th>类型</th><th>写法</th><th>例子</th><th>对应字段</th></tr>
+<tr><td>字符串</td><td>引号包裹</td><td><code>"小屋"</code></td><td>name</td></tr>
+<tr><td>数字</td><td>直接写</td><td><code>4</code>、<code>1.5</code></td><td>size.tw、长度</td></tr>
+<tr><td>十六进制色</td><td><code>0x…</code></td><td><code>0x8f5aee</code></td><td>color</td></tr>
+<tr><td>布尔</td><td><code>true / false</code></td><td><code>movable:false</code></td><td>movable/ghost/label</td></tr>
+<tr><td>嵌套对象</td><td><code>{…}</code></td><td><code>size:{tw:4,th:2}</code></td><td>size/door</td></tr>
+<tr><td>点路径简写</td><td><code>a.b.c=val</code></td><td><code>door.local.x=80</code></td><td>命令 key=val 时</td></tr>
+</table>
+
+<h3>4.6 门（进别的维度）</h3>
+<pre><code>/mk house door.local.x=100 door.local.y=60 door.to.scene=house door.to.enterX=340 door.to.enterY=660
+# 等价一包:
+/mk {type:"house", door:{local:{x:100,y:60}, to:{scene:"house",enterX:340,enterY:660}}}</code></pre>
+<p><code>local</code> = 门标在这栋里的局部坐标（像素，0.2 格吸附）；<code>to</code> = 进门去哪（<code>scene</code> + <code>enterX/enterY</code>）。踩到门标那块（判定=视觉=同一小矩形）就切过去。</p>
+
+<h3>4.7 调试速查（直接抄着用）</h3>
+<pre><code># 生成各种建筑(地图界 48×36, 像素=格×40)
+/mk house        /mk store        /mk green        /mk well
+/mk field        /mk tree         /mk rock         /mk airwall
+/mk house name=小楼 color=0x8f5aee size.tw=4 size.th=4
+/mk {type:"custom", name:"雕像", color:0x5fa8ff, size:{tw:2,th:2}}
+
+# 种地一条龙(从零到收获)
+/mk field                          # 开田(多点几块)
+/plant wheat                       # 最近的那块田播种
+/nbt list                          # 看田的 uid
+/nbt b1005 set {growth:{crop:"wheat", progress:1, watered:false}}   # 拉满进度(带 crop)=一秒后金黄, 右键即收
+/give wheat 10                     # 不种也能直接加小麦
+/clear wheat 3                     # 清掉手里小麦
+
+# 看 / 改 / 拆
+/nbt list        /nbt @p
+/nbt @p set {name:"大屋", color:0x22cc88, size:{tw:4,th:2}}
+/destroy         /destroy all      /clear all</code></pre>
+<div class="warn">改 <code>farm-game.html</code> 页面后要重启 DSH（页面被插件内存缓存）才看得到新效果——这是"看起来没改"的头号坑。</div>
+
+<div class="note">命令反馈显示在左下角反馈条（自动换行、4 秒后淡出）。在手写的 NBT 里，布尔/数字/hex 会自动识别，字符串带引号、或 <code>key=val</code> 不带引号都行。</div>
+
+<footer>对象是壳，NBT 是数据 — 多维度 = 多地形 + 多建筑 + 门路由。· 大肥鱼农场 · 2026</footer>
+</div>
+</body>
+</html>

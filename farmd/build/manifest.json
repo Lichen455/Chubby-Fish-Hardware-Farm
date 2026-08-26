@@ -1,0 +1,18 @@
+{
+  "generatedAt": "2026-08-26T08:05:47.303Z",
+  "hostChars": 29006,
+  "clientChars": 2051,
+  "hostFiles": [
+    "host\\0-apply-open.js",
+    "host\\1-sampler.js",
+    "host\\2-weather.js",
+    "host\\3-store.js",
+    "host\\4-pages.js",
+    "host\\5-behavior.js",
+    "host\\6-routes.js",
+    "host\\7-apply-close.js"
+  ],
+  "clientFiles": [
+    "client/index.js"
+  ]
+}

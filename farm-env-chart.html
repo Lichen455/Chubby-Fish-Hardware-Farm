@@ -1,0 +1,106 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>大肥鱼农场 · 环境曲线</title>
+<style>
+body{margin:0;background:#0b0e14;color:#e8ecf4;font-family:"Segoe UI",sans-serif;padding:16px}
+h1{font-size:15px;margin:0 0 2px}
+.sub{color:#8b95a7;font-size:11px;margin-bottom:10px}
+.card{background:#121822;border:1px solid #1e2733;border-radius:12px;padding:12px}
+.ctrl{display:flex;align-items:center;gap:10px;margin-top:8px}
+.btn{background:#161d29;border:1px solid #2a3444;color:#e8ecf4;border-radius:8px;padding:4px 12px;cursor:pointer;font-size:12px}
+.btn:hover{background:#1c2534}
+input[type=range]{flex:1;accent-color:#55ccff}
+.lgd{font-size:12px;margin:8px 0 4px}
+.lgd b{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 4px 0 14px}
+.mut{color:#8b95a7;font-size:11px}
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>大肥鱼农场 · 环境曲线 <span style="float:right" class="mut">连续 · 缺口已截断直接相接 · y轴自动缩放</span></h1>
+  <div class="sub" id="meta">—</div>
+  <div class="lgd" id="ctrlHead"></div>
+  <canvas id="cv" width="900" height="450" style="width:100%;height:auto;background:#0e141f;border-radius:8px;cursor:grab"></canvas>
+  <div class="ctrl">
+    <input type="range" id="slider" value="0" min="0" max="0" step="1">
+    <button class="btn" id="start">⏮ 最前</button>
+    <button class="btn" id="home">→ 最新</button>
+  </div>
+  <div class="mut" id="cur" style="margin-top:6px">—</div>
+</div>
+<script>
+var META=[['cpu','#55ccff','CPU %'],['mem','#ffb03b','内存 %'],['light','#9fe25a','光照'],['busyness','#d94f5a','忙度']];
+var enabled={cpu:true,mem:true,light:true,busyness:true};
+var recs=[]; var W=900,H=450,P=46; var STEP=2; var viewW=W-2*P;
+var N=0,fullW=0,offset=0,minSec=0,maxSec=0;
+var cv,ctx,slider,cur,meta;
+window.onerror=function(m,f,l){ var e=document.getElementById('meta'); if(e) e.textContent='⚠ 出错: '+(m||'')+' @'+l; };
+function fmtT(sec){ var d=new Date(sec*1000); var h=d.getHours(),mm=d.getMinutes(); return (d.getMonth()+1)+'/'+d.getDate()+' '+(h<10?'0':'')+h+':'+(mm<10?'0':'')+mm; }
+function niceStep(d){ var raw=d/6; if(raw<=0||!isFinite(raw)) return 1; var pow=Math.pow(10,Math.floor(Math.log(raw)/Math.LN10)); var norm=raw/pow; var n=(norm<1.5)?1:(norm<3.5)?2:(norm<7.5)?5:10; return n*pow; }
+function init(){
+  cv=document.getElementById('cv'); ctx=cv.getContext('2d'); slider=document.getElementById('slider'); cur=document.getElementById('cur'); meta=document.getElementById('meta');
+  var L='<span style="opacity:.6">点击切换:</span>';
+  for(var i=0;i<META.length;i++){ var k=META[i][0]; L+='<span class="tg" data-k="'+k+'" style="cursor:pointer;opacity:'+(enabled[k]?1:0.35)+'">'+ (enabled[k]?'<b style="background:'+META[i][1]+'"></b>':'<b style="background:#444"></b>') + META[i][2]+'</span>'; }
+  document.getElementById('ctrlHead').innerHTML=L;
+  var tgs=document.getElementById('ctrlHead').querySelectorAll('.tg');
+  for(var ti=0;ti<tgs.length;ti++) tgs[ti].onclick=(function(span){ return function(){ var k=span.getAttribute('data-k'); enabled[k]=!enabled[k]; span.style.opacity=enabled[k]?1:0.35; var b=span.getElementsByTagName('b')[0]; if(b) b.style.background=enabled[k]?colorOf(k):'#444'; draw(); }; })(tgs[ti]);
+  document.getElementById('home').onclick=function(){ offset=Math.max(0,fullW-viewW); clampScroll(); draw(); };
+  document.getElementById('start').onclick=function(){ offset=0; clampScroll(); draw(); };
+  slider.oninput=function(){ offset=+slider.value; draw(); };
+  var down=false,sx=0,so=0;
+  cv.addEventListener('mousedown',function(e){ down=true; sx=e.clientX; so=offset; cv.style.cursor='grabbing'; });
+  window.addEventListener('mousemove',function(e){ if(down){ offset=Math.max(0,Math.min(fullW-viewW,so+(e.clientX-sx))); slider.value=offset; draw(); } });
+  window.addEventListener('mouseup',function(){ down=false; cv.style.cursor='grab'; });
+  cv.addEventListener('wheel',function(e){ e.preventDefault(); offset=Math.max(0,Math.min(fullW-viewW,offset-(e.deltaX||e.deltaY)*60)); slider.value=offset; draw(); },{passive:false});
+}
+function clampScroll(){ var mx=Math.max(0,fullW-viewW); offset=Math.min(mx,Math.max(0,offset)); slider.value=offset; if(slider.max!==mx) slider.max=mx; }
+function colorOf(k){ for(var i=0;i<META.length;i++) if(META[i][0]===k) return META[i][1]; return '#888'; }
+function downsample(arr,lim){ if(arr.length<=lim) return arr; var s=arr.length/lim,out=[]; for(var i=0;i<arr.length;i+=s){ var sm=0,c=0; for(var j=i;j<i+s&&j<arr.length;j++,c++)sm+=arr[j]; out.push(c?sm/c:arr[i]); } return out; }
+function downsamplePts(arr,lim){ if(arr.length<=lim) return arr; var s=arr.length/lim,out=[]; for(var i=0;i<arr.length;i+=s){ var sx=0,sy=0,c=0; for(var j=i;j<i+s&&j<arr.length;j++,c++){ sx+=arr[j].x; sy+=arr[j].y; } out.push(c?{x:sx/c,y:sy/c}:arr[i]); } return out; }
+function draw(){
+  try {
+    if(!N){ ctx.clearRect(0,0,W,H); ctx.fillStyle='#8b95a7'; ctx.fillText('暂无数据(让它多跑一会儿)',12,20); return; }
+    var i0=offset/STEP, i1=Math.min(N-1,(offset+viewW)/STEP);
+    var ia=Math.floor(i0), ib=Math.min(Math.floor(i1),N-1);
+    if(ia>ib) ia=ib;
+    // auto y over visible enabled
+    var vals=[];
+    for(var m=0;m<META.length;m++){ var key=META[m][0]; if(!enabled[key]) continue; for(var ix=ia;ix<=ib;ix++){ var r=recs[ix]; if(r[key]!=null) vals.push(r[key]); } }
+    var lo,hi; if(vals.length){ lo=Math.min.apply(null,vals); hi=Math.max.apply(null,vals); if(hi-lo<1){ lo-=3; hi+=3; } } else { lo=0; hi=100; }
+    var pad=(hi-lo)*0.12; lo-=pad; hi+=pad;
+    var step=niceStep(hi-lo);
+    ctx.clearRect(0,0,W,H); ctx.font='10px sans-serif'; ctx.strokeStyle='#1a2230'; ctx.lineWidth=1;
+    for(var v=Math.ceil(lo/step)*step; v<=hi; v+=step){ var yy=H-P-(v-lo)/(hi-lo)*(H-2*P); ctx.beginPath(); ctx.moveTo(P,yy); ctx.lineTo(W-P,yy); ctx.stroke(); ctx.fillStyle='#8b95a7'; ctx.fillText(fmtN(v),P-34,yy+3); }
+    // x ticks ~8 across visible, label with record time
+    var ticks=Math.min(8,Math.max(1,Math.floor((ib-ia)/200)+1)); var tk=ticks;
+    for(var tx=0;tx<=tk;tx++){ var inx=ia+Math.floor((ib-ia)*tx/tk); var xx=P+(inx-i0)*STEP+STEP/2; ctx.strokeStyle='#16202e'; ctx.beginPath(); ctx.moveTo(xx,0); ctx.lineTo(xx,H-P); ctx.stroke(); ctx.fillStyle='#8b95a7'; ctx.fillText(fmtT(recs[inx].t/1000),xx+2,H-P+12); }
+    var maxVis=Math.min(2000,(ib-ia)+1);
+    for(var m2=0;m2<META.length;m2++){
+      var m3=META[m2][0]; if(!enabled[m3]) continue; var col=META[m2][1];
+      var pts=[]; for(var ix2=ia;ix2<=ib;ix2++){ var val=recs[ix2][m3]==null?0:recs[ix2][m3]; pts.push({x:P+(ix2-i0)*STEP, y:yv(val,lo,hi)}); }
+      var ds=downsamplePts(pts,maxVis);
+      ctx.strokeStyle=col; ctx.beginPath(); if(ds.length){ ctx.moveTo(ds[0].x,ds[0].y); for(var q=1;q<ds.length;q++) ctx.lineTo(ds[q].x,ds[q].y); } ctx.stroke();
+    }
+    meta.textContent=N+' 条 · 采样间 ~5s · 当前可视 '+Math.round((ib-ia))+ ' 点 ≈ '+Math.round((recs[ib].t-recs[ia].t)/1000/60)+' 分钟(缺口已截断)';
+    cur.textContent='可视 '+fmtT(recs[ia].t/1000)+' → '+fmtT(recs[ib].t/1000)+'（向左拖 / 滚轮向下 = 更早历史;时间轴在缺口处自动相接）';
+  } catch(e){ var em=document.getElementById('meta'); if(em) em.textContent='⚠ 绘制出错: '+e; }
+}
+function yv(val,lo,hi){ return H-P-(Math.min(100,Math.max(0,val))-lo)/(hi-lo)*(H-2*P); }
+function fmtN(v){ return Math.round(v*10)/10; }
+function load(){ 
+  // 合并两份:本实例全历史(/farmh) + 外部/旧实例累积(/farmd),按时间去重,就能"看所有的之前"
+  function get(u){ return fetch(u,{cache:'no-store'}).then(function(r){return r.json()}).catch(function(){return [];}); }
+  Promise.all([get('/farmh/env/raw'), get('/farmd/env/raw')]).then(function(res){
+    var seen=Object.create(null), out=[];
+    for(var i=0;i<res.length;i++){ var a=Array.isArray(res[i])?res[i]:[]; for(var j=0;j<a.length;j++){ var r=a[j]; if(r&&typeof r.t==='number'&&!seen[r.t]){ seen[r.t]=1; out.push(r); } } }
+    out.sort(function(x,y){ return x.t-y.t; });
+    feed(out);
+  }).catch(function(e){ var m=document.getElementById('meta'); if(m) m.textContent='拉取失败 '+e; });
+}
+function feed(a){ recs=Array.isArray(a)?a:[]; N=recs.length; if(N){ minSec=recs[0].t/1000; maxSec=recs[N-1].t/1000; fullW=N*STEP; offset=Math.max(0,fullW-viewW); clampScroll(); draw(); } else draw(); }
+init(); load();
+</script>
+</body>
+</html>

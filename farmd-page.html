@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>农场仪表盘</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+body{background:#0b0e14;color:#e8ecf4;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;padding:12px;min-height:100vh}
+.wrap{max-width:420px;margin:0 auto}
+.head{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.logo{font-size:18px}
+.ti{font-size:14px;font-weight:700}
+.spc{flex:1}
+.pill{padding:1px 8px;border-radius:999px;background:#141b26;border:1px solid #26303f;font-size:10px;color:#a7b1c2;font-variant-numeric:tabular-nums}
+.btn{background:#141b26;border:1px solid #26303f;color:#e8ecf4;border-radius:7px;padding:3px 8px;font-size:11px;cursor:pointer}
+.btn:hover{background:#1b2430}
+.sec{font-size:9px;letter-spacing:.07em;color:#8b95a7;font-weight:600;margin:10px 0 5px}
+.row{display:flex;align-items:center;gap:8px;margin-bottom:7px}
+.row .lab{width:44px;font-size:12px;color:#e8ecf4}
+.row .tr{flex:1;height:7px;background:#161d29;border-radius:5px;overflow:hidden}
+.row .tr>div{height:100%;border-radius:5px;transition:width .5s}
+.row .val{width:52px;text-align:right;font-size:12px;font-variant-numeric:tabular-nums}
+.disk{font-size:11px;color:#a7b1c2;font-variant-numeric:tabular-nums}
+.g1{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.card{background:#141b26;border:1px solid #202937;border-radius:12px;padding:10px}
+.legend{font-size:9px;color:#7a8496;margin-top:6px}
+.dotdot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:4px}
+.mut{color:#7a8496;font-size:9px}
+.toolline{font-size:11px;color:#c9d2e0;line-height:1.7;word-break:break-all}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <div class="logo">📊</div>
+    <div class="ti">农场仪表盘</div>
+    <div class="spc"></div>
+    <span class="pill" id="pill">连接中…</span>
+    <button class="btn" id="rz">归零</button>
+  </div>
+
+  <div class="row"><div class="lab">CPU</div><div class="tr"><div id="cb"></div></div><div class="val" id="cv">--</div></div>
+  <div class="row"><div class="lab">核显</div><div class="tr"><div id="ib"></div></div><div class="val" id="iv">--</div></div>
+  <div class="row"><div class="lab">独显</div><div class="tr"><div id="db"></div></div><div class="val" id="dv">--</div></div>
+  <div class="row"><div class="lab">内存</div><div class="tr"><div id="mb"></div></div><div class="val" id="mv">--</div></div>
+
+  <div class="sec">历史 · CPU / 内存</div>
+  <div class="card"><svg id="sp" viewBox="0 0 396 46" preserveAspectRatio="none" style="width:100%;height:46px"></svg></div>
+
+  <div class="sec">磁盘 I/O</div>
+  <div class="disk" id="disk">读 -- · 写 -- /s</div>
+
+  <div class="sec">农场天气（底层数据预览）</div>
+  <div class="toolline" id="wea">—</div>
+
+  <div class="sec">行为</div>
+  <div class="row"><div class="lab"></div><div id="beh" style="font-size:11px;color:#c9d2e0"></div></div>
+
+  <div class="sec">工具</div>
+  <div class="toolline" id="tools">—</div>
+  <div class="mut" style="margin-top:8px">独立窗口 · 每 2 秒自动刷新</div>
+  <div class="mut" id="gpumodel"></div>
+</div>
+<script>
+var hist=[];
+function lv(v){return v>85?'#f05252':v>70?'#f6ad55':'#3aa675'}
+function fmt(n){n=n||0;if(n<1024)return ''+Math.round(n);var k=n/1024;if(k<1024)return Math.round(k)+'K';var m=k/1024;if(m<1024)return (Math.round(m*10)/10)+'M';return (Math.round(m/1024*10)/10)+'G'}
+function el(x){return document.getElementById(x)}
+function setBar(bar,val,lab){
+  var b=el(bar),v=el(lab);
+  if(val==null){b.style.width='0%';b.style.background='#1a2230';v.textContent='--';return}
+  var n=Math.min(100,Math.max(0,Number(val)||0));
+  b.style.width=n+'%';b.style.background=lv(n);v.textContent=Math.round(n)+'%'
+}
+function poly(ser,color){
+  if(!hist.length||hist.length===1)return '';
+  var W=396,H=44,P=2,N=hist.length,i,x,y,max=1;
+  for(i=0;i<N;i++)max=Math.max(max,Number(hist[i][ser])||0);
+  var pts=[];
+  for(i=0;i<N;i++){x=P+i*(W-2*P)/(N-1);y=H-P-((Number(hist[i][ser])||0)/max)*(H-2*P);pts.push(x.toFixed(1)+' '+y.toFixed(1))}
+  return '<polyline points="'+pts.join(',')+'" fill="none" stroke="'+color+'" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>'
+}
+function drawSp(){var s=el('sp');s.innerHTML=poly('cpu','#55ccff')+poly('mem','#7cff8c')}
+function render(d){
+  if(!d){setBar('cb',null,'cv');setBar('ib',null,'iv');setBar('db',null,'dv');setBar('mb',null,'mv');el('pill').textContent='断开';el('pill').style.color='#f05252';return}
+  var s=d.system||{},b=d.behaviors||{};
+  setBar('cb',s.cpu,'cv');setBar('ib',s.igpu,'iv');setBar('db',s.dgpu,'dv');setBar('mb',s.mem,'mv');
+  var p=el('pill');p.textContent=b.status==='running'?'● 忙碌':'○ 空闲';p.style.color=b.status==='running'?'#3aa675':'#a7b1c2';
+  el('disk').textContent='读 '+fmt(s.diskRead)+' · 写 '+fmt(s.diskWrite)+' /s';
+  var f=d.farm||{};el('wea').textContent='气温 '+f.temp+'% · 湿度 '+f.humidity+'% · 光照 '+f.light+'（忙 '+f.busyness+' + GPU '+f.gpuUtil+'）· 网络 '+f.networkKBs+'KB/s';
+  el('beh').textContent='工具 '+b.toolCalls+' · 思考 '+b.think+' · 输入 '+fmt(b.tokensInput)+' · 输出 '+fmt(b.tokensOutput)+' · 缓存 '+fmt(b.tokensCacheRead)+' · 错误 '+b.errors;
+  var tl=(b.tools||[]).map(function(t){return t.name+' '+t.count}).join(' · ');
+  el('tools').textContent=tl||'—';
+  el('gpumodel').textContent='核显: '+(s.igpuName||'—')+' · 独显: '+(s.dgpuName||'—');
+  if(hist.length>=60)hist=hist.slice(-59);hist.push({cpu:s.cpu||0,mem:s.mem||0});drawSp()
+}
+function fetchT(){return fetch('/farmd/state',{cache:'no-store'}).then(function(r){return r.json()}).catch(function(){return null})}
+function tick(){fetchT().then(render)}
+setInterval(tick,2000);tick();
+document.getElementById('rz').onclick=function(){fetch('/farmd/reset').then(function(){tick()})}
+</script>
+</body>
+</html>
