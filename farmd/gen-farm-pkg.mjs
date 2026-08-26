@@ -68,7 +68,7 @@ const clientJs = `window.__ModuleLoader__.load({
 
 const pkgJson = {
   name: "@deepseek-ai/dsh-farm-farmd",
-  version: "0.2.1",
+  version: "0.2.2",
   type: "module",
   main: "index.js",
   exports: {
