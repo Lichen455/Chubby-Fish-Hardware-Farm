@@ -168,7 +168,9 @@ function BuildingController(scene, o) {
       b.c.add(b.doorHoleMark)
       logl('DOOR ' + b.id + ' @' + b.enterCell.cx + ',' + b.enterCell.cy + ' -> ' + b.enter.scene)
     }
-    if (b.id === 'tree' || b.id === 'rock' || b.id === 'airwall') logl('ADD ' + b.id + ' movable=' + b.movable + ' @' + b.gx + ',' + b.gy)
+    // 障碍单栋日志:批量加载期间(loadFrom)不逐栋打,免得一次 772 栋刷爆日志;末尾有统计一行。
+    if ((b.id === 'tree' || b.id === 'rock' || b.id === 'airwall') && !scene._bulkVoid)
+      logl('ADD ' + b.id + ' movable=' + b.movable + ' @' + b.gx + ',' + b.gy)
     return b
   }
   // 改 nbt 后就地重建:名字/颜色/尺寸/可拖/幽灵/门 → 重画+重算占地+刷新触发
@@ -329,12 +331,26 @@ function BuildingController(scene, o) {
   this.loadFrom = function (j, spawnOver) {
     var saved = !!(j && j.buildings && j.buildings.length)
     var bl = saved ? j.buildings.slice() : o.defaults
+    scene._bulkVoid = true   // 批量期间:不逐栋打 ADD,免得障碍多时刷爆日志(末尾有统计)
     for (var i = 0; i < bl.length; i++) {
       var rr = bl[i]
       // 统一交给 makeNBT:优先整包 nbt,缺的用散装字段补(兼容新旧两种存档,位置/门不会丢)
       this.add(rr)
     }
+    scene._bulkVoid = false
     this.rebuildOcc()
+    // 批量加载统计:A=该场景建筑总数,B=含堆叠/兜底 @(24,12) 的障碍数(≥1 即异常,提示查树堆/脏档)
+    {
+      var A = self.buildings.length
+      var B = 0
+      var C = 0
+      for (var st = 0; st < self.buildings.length; st++) {
+        var sb2 = self.buildings[st]
+        if (sb2.gx === 24 && sb2.gy === 12 && (sb2.id === 'tree' || sb2.id === 'rock')) B++
+        if (sb2.id === 'tree' || sb2.id === 'rock' || sb2.id === 'airwall') C++
+      }
+      if (C > 0) logl('LOADSET ' + (scene.active || '?') + ' buildings=' + A + (saved ? ' saved' : ' default') + ' obstacles=' + C + (B > 0 ? ' pile@24,12=' + B : '') + (B > 0 ? ' !!' : ''))
+    }
     var minx = 1e9
     var maxx = -1e9
     var miny = 1e9

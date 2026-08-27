@@ -2,6 +2,30 @@
 
 统一记录主仓库(farm 插件 farmd/ + 页面 + Electron 壳)的版本变更。
 
+## v0.2.4 — 2026-08-27「坏档循环根治 · 日志防刷屏」
+
+### 存档循环根治(farm-layout 772 棵树堆 "治不干净" 的根因)
+- **根因**:farmd 宿主在 DSH 启动时把 `farm-layout.json` 读进进程内存(`state.layout`),之后 `/farmgame/layout` 的 GET 一直返回内存缓存、不重读磁盘;玩家打开读到 772 → 一保存又写回 772 → 重启再把 772 吸回内存 —— 清文件永远白清
+- **修复**:`/farmgame/layout` 的 GET 现在**每次从磁盘重读**,不再走进程内存缓存;已确认线上 GET 返回干净档(28 栋、pile=0)
+- **真档位置明确**:插件真正读写的是 DSH 工作区根 `F:\DeepSeek harness\dsh-desktop\farm-layout.json`(主目录那份只是 copyToFarm 的影子档,已归档移除);旧 772 档备份保留在 `_farmd-backups`
+- 坏档成因(旧版本遗留):v0.1 曾随机撒 22 树 + 18 石,旧格式判定"没有障碍"而持续补撒,放不下全叠进 `add()` 兜底格 (24,12);当前源码已是 `obstacles=[]`、`loadFrom` 不补撒
+
+### 日志防刷屏(信息详细但克制)
+- `loadFrom` 批量加载不再逐栋打 `ADD`(障碍多时一次 772 行),改为结尾一条 `LOADSET` 汇总(建筑总数 + 障碍数 + 检测到堆叠 @(24,12) 会标 `!!`)
+- `TRIGGER` 只在玩家**新踏进**传送判定时打一次(站门口不再每帧刷)
+- 新增 `SWITCH`(谁切去哪/回程点/玩家坐标)、`EXIT`(出门落点 + returnPoint/farmPos/fallback 来源)、`SAVE`(坐标/场景有变化才打)、`LOAD`/`SCENE-ACTIVE` 详情
+
+### 穿行/出门修复
+- 「house 出不去 / 从别的地方出来」:出门兜底改为 `returnPoint → nbt.farmPos → 默认出生点`(绝不用会被 saveFull 覆盖的 `nbt.pos`)
+- `farmPos` 专用字段:只在"离开农场进室内"那一刻写入玩家农场的真实坐标,回农场即删
+- 重开恢复:按存档最后所在场景激活 + 玩家保存位恢复(两场景都支持)
+
+### 全屏切换黑幕
+- 淡出淡入黑层改用 DOM `#fademask`(100vw/100vh,z-index 490),不再受相机 zoom/scroll 影响 —— 永远整屏黑,不"偏右下只黑一块"
+
+## v0.2.3 — 2026-08-26「格式整理(L2)」
+- reformat `game-src` 源码(commands/main/inventory/buildings/math/drag),纯格式零逻辑改动(字符串一致性校验通过)
+
 ## v0.2.1 — 2026-08-24「种地与收获 · 背包收捡/放置 · 物品栏固定 10 格」
 
 ### 生长系统(progress 制,废除时间制)

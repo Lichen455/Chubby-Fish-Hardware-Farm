@@ -461,8 +461,12 @@ function create() {
   this.fadeGoal = 0
   this.fadeA = 0
   this.didSwitch = false
-  this.fade = this.add.rectangle(0, 0, 5000, 5000, 0x000000, 1).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTHS.FADE)
-  this.fade.alpha = 0
+  // 全屏切换遮罩:用 DOM fixed 黑层(100vw/100vh),不受相机 zoom/scroll 影响 —— 永远正好盖满整个窗口。
+  var fadeMask = document.createElement('div')
+  fadeMask.id = 'fademask'
+  fadeMask.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;background:#000;z-index:490;opacity:0;pointer-events:none'
+  document.body.appendChild(fadeMask)
+  this.fadeDom = fadeMask
   // 标准化布局:玩家永远是"带 NBT 的角色" { scene, nbt:{pos,inventory,…} };
   // 旧档 {player:{x,y,scene}+顶层 inventory} → 自动合并进 player.nbt(迁移一次,向后兼容)
   this.normLayout = function (j) {
@@ -535,6 +539,12 @@ function create() {
         pl.nbt.inventory = { bar: barArr, box: boxArr }
       }
       this.layoutStore.uidSeq = CUID   // 记住发号发到哪,重启不撞号
+      // 调试日志:玩家坐标/场景有变化时才打(不刷屏),方便追"位置/场景对不对"
+      var saveSig = this.active + ':' + Math.round(this.px) + ',' + Math.round(this.py)
+      if (this._lastSaveSig !== saveSig) {
+        this._lastSaveSig = saveSig
+        logl('SAVE ' + saveSig + ' scene=' + this.active)
+      }
       storeSave(this.layoutStore)   // 经适配器落盘:http→/farmgame/layout,file:→localStorage
     } catch (e) { /* 落盘失败不崩 */ }
   }
@@ -591,11 +601,27 @@ function create() {
       }
     }
     if (hit) {
+      // 调试:玩家"刚踏进"传送判定时打一次(站门口持续命中不刷屏),看 id/玩家坐标/判定区
       if (!this.wasInTrigger) {
+        logl('TRIGGER ' + hit.id + ' px=' + Math.round(px) + ',' + Math.round(py) +
+          ' kind=' + (hit.kind || '?') + ' range=' + (hit.x != null ? Math.round(hit.x) + ',' + Math.round(hit.y) : (hit.gx + ',' + hit.gy)))
         if (hit.target) {
           this.switchScene(hit.target, hit.returnWorld || null)
-        } else if (hit.id === 'house-exit' && this.returnPoint) {
-          this.switchScene({ scene: 'farm', enterX: this.returnPoint.x, enterY: this.returnPoint.y }, null)
+        } else if (hit.id === 'house-exit') {
+          // 出室内:优先回"进屋时的门口点"(returnPoint,由门进入路径产生);
+          // 从室内直接重开没有 returnPoint → 用 farmPos(离开农场那一刻的坐标,唯一专用字段)。
+          // 千万别用 player.nbt.pos 兜底:它会被 saveFull 改成室内坐标,你会"从别的地方出来"。
+          var exP = this.returnPoint
+          var exFarm = this.layoutStore && this.layoutStore.player && this.layoutStore.player.nbt && this.layoutStore.player.nbt.farmPos
+          if (!exP && exFarm) {
+            exP = exFarm
+          }
+          // 最后兜底:任何坐标都没有 → 默认农场出生点(保证出口永远能用,不会再"出不去")
+          if (!exP || typeof exP.x !== 'number') {
+            exP = { x: 22 * TILE + TILE / 2, y: 18 * TILE + TILE / 2 }
+          }
+          logl('EXIT house -> farm @' + Math.round(exP.x) + ',' + Math.round(exP.y) + ' src=' + (this.returnPoint ? 'returnPoint' : (exFarm ? 'farmPos' : 'fallback')))
+          this.switchScene({ scene: 'farm', enterX: exP.x, enterY: exP.y }, null)
         }
       }
       this.wasInTrigger = true
@@ -606,17 +632,30 @@ function create() {
   // 发起切换:先保存离开时玩家位置与建筑,然后淡出→激活目标场景
   this.switchScene = function (target, returnW) {
     if (this.switching || !target || !target.scene) return
+    // 调试:谁在切去哪、带什么回程点
+    logl('SWITCH ' + this.active + ' -> ' + target.scene +
+      (returnW ? (' ret=' + Math.round(returnW.x) + ',' + Math.round(returnW.y)) : '') +
+      ' player@' + Math.round(this.px) + ',' + Math.round(this.py))
     if (this.layoutStore) {
       var sw = this.layoutStore.player = this.layoutStore.player || { scene: this.active, nbt: {} }
       sw.scene = this.active
       sw.nbt = sw.nbt || {}
       sw.nbt.pos = { x: Math.round(this.px), y: Math.round(this.py) }
+      // farmPos:只记"离开农场进室内的那一刻,玩家在农场的坐标",唯一写入点在这里;
+      // 之后 saveFull 会改 nbt.pos(当前坐标),所以出口兜底绝不能再用 nbt.pos → 必须用它。
+      if (this.active === 'farm' && target.scene === 'house') {
+        sw.nbt.farmPos = { x: Math.round(this.px), y: Math.round(this.py) }
+      } else if (target.scene === 'farm') {
+        delete sw.nbt.farmPos   // 回农场了,丢旧记忆,免得下次用错
+      }
       if (this.buildingsCtrl && this.layoutStore.scenes[this.active])
         this.layoutStore.scenes[this.active].buildings = this.buildingsCtrl.serialize().buildings
     }
     try {
       this.saveFull()
     } catch (e) { /* ignore */ }
+    // 淡出黑屏再切(用户要求恢复):先设 fadeGoal=1 → update() 把 DOM 全屏黑层 opacity 升满,
+    // 到 0.9 后在 update 里调 activateScene,再淡入。黑幕是 100vw/100vh,永远整屏。
     this.switching = true
     this.switchTarget = target
     this.returnNext = returnW || null
@@ -661,7 +700,7 @@ function create() {
     this.dragCtrl.onDrop = function (c) {
       return this.buildingsCtrl.snapAndSave(c)
     }.bind(this)
-    // 载入该场景建筑;farm 初始/回程用存好的玩家位置(player.nbt.pos),house 用传送点生成
+    // 载入该场景建筑;玩家位置(player.nbt.pos)两场景都用,室内有保存位就用保存位,否则走建筑中心
     var chunk = (this.layoutStore.scenes && this.layoutStore.scenes[key]) || { buildings: null }
     var plp = {}
     if (this.layoutStore && this.layoutStore.player) {
@@ -669,18 +708,27 @@ function create() {
       var ps3 = pn3.pos || {}
       plp = { x: ps3.x, y: ps3.y }
     }
-    var sp = (spawnOver && !isNaN(spawnOver.x) && !isNaN(spawnOver.y)) ? spawnOver : (key === 'farm' ? plp : null)
-    this.buildingsCtrl.loadFrom({ buildings: (chunk.buildings || null), player: (key === 'farm' ? plp : null) }, sp)
+    var sp = (spawnOver && !isNaN(spawnOver.x) && !isNaN(spawnOver.y)) ? spawnOver
+      : ((typeof plp.x === 'number' && !isNaN(plp.x)) ? plp : null)
+    this.buildingsCtrl.loadFrom({ buildings: (chunk.buildings || null), player: plp }, sp)
     this.activeTriggers = this.collectTriggers()
     document.getElementById('boot').textContent = '大肥鱼农场 · ' + (key === 'house' ? '民居室内' : '农场') + ' · 建筑=' + this.buildingsCtrl.buildings.length
-    logl('SCENE-ACTIVE ' + key + ' buildings=' + this.buildingsCtrl.buildings.length)
+    // 调试:激活场景 + 玩家落在哪(生成点来源)
+    logl('SCENE-ACTIVE ' + key + ' buildings=' + this.buildingsCtrl.buildings.length +
+      ' player@' + Math.round(this.px) + ',' + Math.round(this.py) +
+      ' sp=' + (spawnOver && typeof spawnOver.x === 'number' ? 'enter' : (plp && typeof plp.x === 'number' ? 'saved' : 'center')))
   }
   // 加载存档(异步):经适配器读档(迁移旧档→新格式,激活农场初始场景)
   storeLoad().then(function (j) {
     if (j === null || j === undefined) j = {}   // file:/空档 → 空对象,下面 normLayout 兜底
     this.layoutStore = this.normLayout(j)
     if (this.layoutStore && this.layoutStore.uidSeq) CUID = Math.max(CUID, this.layoutStore.uidSeq)   // 续上发号器
-    this.activateScene('farm', null, null)
+    // 重开:按存档"最后所在场景"激活(不再是写死 farm)—— 上次在室内关,重开就直接回到室内
+    var startScene = (this.layoutStore && this.layoutStore.player && this.layoutStore.player.scene) || 'farm'
+    var lpn = (this.layoutStore && this.layoutStore.player && this.layoutStore.player.nbt) || {}
+    logl('LOAD startScene=' + startScene + ' savedPos=' + (lpn.pos ? Math.round(lpn.pos.x) + ',' + Math.round(lpn.pos.y) : 'none') +
+      (lpn.farmPos ? ' farmPos=' + Math.round(lpn.farmPos.x) + ',' + Math.round(lpn.farmPos.y) : ''))
+    this.activateScene(startScene, null, null)
     // 回填玩家背包(player.nbt.inventory):有存档 → 完全继承(先清新手包,以档为准);没背包 → 保留新手包
     if (this.inv && this.layoutStore) {
       var pinv = (this.layoutStore.player && this.layoutStore.player.nbt && this.layoutStore.player.nbt.inventory) || null
@@ -759,11 +807,11 @@ function create() {
 
 function update(time, delta) {
   // update():Phaser 每帧调用(delta=本帧毫秒)。顺序:淡入淡出→E 背包→(背包开则停)→移动+碰撞→相机→门/触发→作物生长→空闲回中→玩家位置落盘。
-  // 场景切换淡入淡出(即使命令输入也照跑)
-  if (this.fade) {
+  // 淡出黑屏(恢复):DOM 全屏层(z-index 490)按 fadeA 淡入,淡满后 activateScene,再淡出。
+  if (this.fadeDom) {
     this.fadeA += (this.fadeGoal - this.fadeA) * 0.2
     if (Math.abs(this.fadeA - this.fadeGoal) < 0.02) this.fadeA = this.fadeGoal
-    this.fade.alpha = this.fadeA
+    this.fadeDom.style.opacity = String(this.fadeA)
     if (this.fadeGoal === 1 && this.fadeA >= 0.9 && !this.didSwitch) {
       this.didSwitch = true
       var tg = this.switchTarget

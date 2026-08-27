@@ -53,8 +53,21 @@ if (web !== undefined) {
       if (fs2 !== undefined) { try { const t2 = await fs2.resolve('farmd-env-full.json', { cwd: ws }); await fs2.writeText(t2, '[]'); await copyToFarm(fs2, t2, 'farmd-env-full.json') } catch (e) { /* ignore */ } }
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify({ cleared: true }))
     } })
-    reg({ kind: 'exact', path: '/farmgame/layout', handler: (req, res) => {
+    reg({ kind: 'exact', path: '/farmgame/layout', handler: async (req, res) => {
       if (req.method === 'POST') { jh(req, res); return }
+      // GET 每次从磁盘重读,不走进程内存缓存:防止"内存里旧的 772 被存回文件→重启再吸入"的永动污染。
+      // (曾坏档:玩家打开读到内存 772 → 一保存把 772 写回文件 → DSH 重启又把 772 读进内存,怎么清都白清。)
+      const fs3 = ctx.get('fs')
+      if (fs3 !== undefined) {
+        try {
+          const target = await fs3.resolve('farm-layout.json', { cwd: ws })
+          const txt = await fs3.readText(target)
+          if (typeof txt === 'string' && txt.length > 0) {
+            const j = JSON.parse(txt)
+            if (j) state.layout = j
+          }
+        } catch (e) { /* 保持内存值(首启/读失败) */ }
+      }
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(state.layout || { buildings: [] }))
     } })
     reg({ kind: 'exact', path: '/farmd', handler: async (req, res) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); res.end(await readPage()) } })
